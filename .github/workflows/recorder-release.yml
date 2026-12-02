@@ -45,7 +45,10 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
-      - uses: dtolnay/rust-toolchain@stable
+      # Pinned: from Rust 1.100 cargo nests build outputs a level deeper (target/release/build/<pkg>/<hash>/out), and
+      # tauri-build 2.6 then copies the sidecars into target/release/build, failing on a directory there ("Operation
+      # not permitted"). 1.94 is what the Mac builds with.
+      - uses: dtolnay/rust-toolchain@1.94.1
       - uses: Swatinem/rust-cache@v2
         with:
           workspaces: apps/recorder
