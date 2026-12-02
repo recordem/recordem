@@ -8,4 +8,4 @@ PROFILE=release; FLAGS=(--release)
 [ "${1:-}" = "--debug" ] && { PROFILE=debug; FLAGS=(); }
 cargo build "${FLAGS[@]}" -p recordem-desktop-engine --bin recordem-desktop
 mkdir -p src-tauri/binaries
-cp "target/$PROFILE/recordem-desktop" "src-tauri/binaries/recordem-desktop-$(rustc -vV | sed -n 's/^host: //p')"
+install -m 755 "target/$PROFILE/recordem-desktop" "src-tauri/binaries/recordem-desktop-$(rustc -vV | sed -n 's/^host: //p')"

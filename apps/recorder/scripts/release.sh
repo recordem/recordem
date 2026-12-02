@@ -9,7 +9,8 @@
 # Each release: bump "version" in src-tauri/tauri.conf.json (and Cargo.toml), then
 #   RECORDEM_API_URL=… RECORDEM_AUTH_URL=… RECORDEM_WEB_URL=… apps/recorder/scripts/release.sh
 # (the addresses a fresh install points at; people can change them in the app's settings).
-# APPLE_ID / APPLE_APP_PASSWORD / APPLE_TEAM_ID replace the stored notary profile (CI).
+# APPLE_ID / APPLE_APP_PASSWORD / APPLE_TEAM_ID replace the stored notary profile (CI). With TAURI_SIGNING_PRIVATE_KEY
+# (and _PASSWORD; ~/.recordem-secrets/updater.key locally) it also makes the signed in-app update package.
 set -euo pipefail
 
 SCRIPTS="$(cd "$(dirname "$0")" && pwd)"
@@ -60,3 +61,11 @@ notarize "$DMG"
 staple "$DMG"
 spctl -a -t open --context context:primary-signature -v "$DMG"
 echo "✓ $DMG"
+
+# The in-app update: the notarized, stapled app as a .tar.gz, signed with the updater key. The release's latest.json
+# points at it, and the app checks the signature against tauri.conf.json's public key.
+if [ -n "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+  tar -czf "$OUT/Recordem.app.tar.gz" -C "$(dirname "$APP")" Recordem.app
+  cargo tauri signer sign "$OUT/Recordem.app.tar.gz" >/dev/null
+  echo "✓ $OUT/Recordem.app.tar.gz (+ .sig)"
+fi

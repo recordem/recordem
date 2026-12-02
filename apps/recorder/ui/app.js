@@ -219,7 +219,7 @@ function render(s) {
       return `
         <h2>Waiting for a call</h2>
         <p class="muted">When Meet, Zoom or Teams takes the microphone, I'll ask whether to record.</p>
-        <button class="btn ghost" data-cmd="lookup">Record now</button>`;
+        <div class="row"><button class="btn ghost" data-cmd="lookup">Record now</button><button class="btn ghost" data-cmd="open_portal">Open Recordem</button></div>`;
     case "detected": {
       const m = s.matches;
       if (selected === null && m?.length) selected = m[0].meeting_id;
@@ -293,12 +293,21 @@ async function tick(force) {
   if (open) open.onclick = () => run("open", { meetingId: s.meeting_id });
 }
 
-// Version in the footer.
+// Version in the footer, and the newer one when there is: a click installs it and restarts.
 async function version() {
   try {
     const v = await invoke("version");
     const el = document.getElementById("ver") ?? Object.assign(document.createElement("p"), { id: "ver", className: "small muted" });
     el.textContent = `Version ${v.current}`;
+    if (v.newer) {
+      const a = Object.assign(document.createElement("a"), { href: "#", textContent: `Update to ${v.latest} and restart` });
+      a.onclick = async (e) => {
+        e.preventDefault();
+        a.textContent = `Installing ${v.latest}…`;
+        try { await invoke("install_update"); } catch (err) { a.textContent = String(err); }
+      };
+      el.append(" · ", a);
+    }
     document.body.appendChild(el);
   } catch { /* no footer */ }
 }
@@ -312,3 +321,4 @@ invoke("flavor").then((f) => {
 tick(true);
 setInterval(() => tick(false), 700);
 version();
+setInterval(version, 10 * 60 * 1000);

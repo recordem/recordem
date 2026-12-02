@@ -10,6 +10,7 @@ mod api;
 mod config;
 mod icons;
 mod oauth;
+mod update;
 
 use api::Match;
 use recordem_desktop::{Client, Event, Permission, PermissionItem, PermissionStatus, Settings, StartRecording, UploadStatus, Window};
@@ -231,9 +232,29 @@ fn tray_menu(app: &AppHandle, recording: bool) -> tauri::Result<Menu<tauri::Wry>
         Menu::with_items(app, &[&live, &mute, &stop, &tauri::menu::PredefinedMenuItem::separator(app)?, &open])
     } else {
         let open = MenuItem::with_id(app, "open", "Open", true, None::<&str>)?;
+        let label = match update::available() {
+            Some(v) => format!("Update to {v} and restart"),
+            None => "Check for updates".into(),
+        };
+        let upd = MenuItem::with_id(app, "update", label, !DEV, None::<&str>)?;
         let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-        Menu::with_items(app, &[&open, &quit])
+        Menu::with_items(app, &[&open, &upd, &quit])
     }
+}
+
+/// The menu again, as the recording state and the update say.
+fn refresh_tray(app: &AppHandle) {
+    let rec = matches!(app.state::<Shared>().inner.lock().unwrap().phase, Some(Phase::Recording { .. }));
+    if let (Some(t), Ok(m)) = (app.tray_by_id("main"), tray_menu(app, rec)) {
+        let _ = t.set_menu(Some(m));
+    }
+}
+
+/// A call is being recorded, processed or sent, or one was just noticed: no restart now.
+fn busy(app: &AppHandle) -> bool {
+    let s = app.state::<Shared>();
+    let i = s.inner.lock().unwrap();
+    i.recording.is_some() || matches!(i.phase, Some(Phase::Detected { .. } | Phase::Recording { .. } | Phase::Processing { .. }))
 }
 
 /// "Record this call?": a small card in the screen's top-right corner, like a notification, that doesn't take
@@ -511,10 +532,17 @@ struct Version {
     newer: bool,
 }
 
-/// This build's version. (Update checks come with published releases.)
+/// This build's version, and the newer one the last update check found.
 #[tauri::command]
 async fn version(app: AppHandle) -> Version {
-    Version { current: app.package_info().version.to_string(), latest: None, newer: false }
+    let latest = update::available();
+    Version { current: app.package_info().version.to_string(), newer: latest.is_some(), latest }
+}
+
+/// Installs the newer version and restarts (not while a call is recorded or processed).
+#[tauri::command]
+async fn install_update(app: AppHandle) -> Result<(), String> {
+    update::install(app).await.map_err(|e| e.to_string())
 }
 
 #[derive(Deserialize)]
@@ -765,6 +793,14 @@ fn dismiss(app: AppHandle) {
     set_phase(&app, resting(&app, &config::load()));
 }
 
+/// The portal's home: the calendar and the meetings.
+#[tauri::command]
+fn open_portal(app: AppHandle) -> Result<(), String> {
+    let c = config::load();
+    let url = if c.web_url.is_empty() { c.api_url } else { c.web_url };
+    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+}
+
 /// A meeting's page in the portal.
 #[tauri::command]
 fn open(app: AppHandle, meeting_id: String) -> Result<(), String> {
@@ -984,6 +1020,7 @@ fn start_engine(app: &AppHandle) -> Result<(), String> {
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_deep_link::init())
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
@@ -1017,6 +1054,22 @@ pub fn run() {
                         tauri::async_runtime::spawn(async move {
                             if let Err(e) = open_live(app.clone()).await {
                                 notify(&app, "Recordem", &e);
+                            }
+                        });
+                    }
+                    "update" => {
+                        let app = app.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let result = match update::available() {
+                                Some(_) => update::install(app.clone()).await,
+                                None => update::check(&app).await.map(|v| {
+                                    if v.is_none() {
+                                        notify(&app, "Recordem", &format!("{} is the newest version.", app.package_info().version));
+                                    }
+                                }),
+                            };
+                            if let Err(e) = result {
+                                notify(&app, "Recordem", &e.to_string());
                             }
                         });
                     }
@@ -1075,6 +1128,7 @@ pub fn run() {
                     tokio::time::sleep(std::time::Duration::from_secs(6 * 3600)).await;
                 }
             });
+            update::spawn(handle.clone());
             tauri::async_runtime::spawn(resume(handle));
             Ok(())
         })
@@ -1085,7 +1139,7 @@ pub fn run() {
                 let _ = w.hide();
             }
         })
-        .invoke_handler(tauri::generate_handler![status, flavor, app_icon, get_config, save_config, login, logout, download_models, lookup, start, stop, toggle_mute, dismiss, show_main, open, open_live, version, request_permission, open_permission, permission_list, finish_onboarding])
+        .invoke_handler(tauri::generate_handler![status, flavor, app_icon, get_config, save_config, login, logout, download_models, lookup, start, stop, toggle_mute, dismiss, show_main, open, open_portal, open_live, version, install_update, request_permission, open_permission, permission_list, finish_onboarding])
         .run(tauri::generate_context!())
         .expect("error while running the recorder");
 }

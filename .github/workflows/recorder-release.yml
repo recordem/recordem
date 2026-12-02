@@ -3,7 +3,9 @@ name: Recorder release
 # signs it (Developer ID), notarizes it and publishes the .dmg as the GitHub release v<version>.
 # A version already released is skipped, so other edits to the file don't rebuild.
 # Secrets: DEVELOPER_ID_P12 (base64) + DEVELOPER_ID_P12_PASSWORD, APPLE_ID + APPLE_APP_PASSWORD + APPLE_TEAM_ID
-# (notarization).
+# (notarization), TAURI_SIGNING_PRIVATE_KEY + _PASSWORD (in-app updates: the update package is signed with it, and
+# the app checks that signature against tauri.conf.json's public key). The release is marked latest, so
+# releases/latest/download/latest.json is always the recorder's (Desktop SDK releases are never marked latest).
 on:
   workflow_dispatch:
   push:
@@ -70,6 +72,8 @@ jobs:
 
       - name: Build, sign, notarize
         env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
           APPLE_APP_PASSWORD: ${{ secrets.APPLE_APP_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
@@ -80,8 +84,17 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           VERSION: ${{ needs.check.outputs.version }}
         run: |
-          gh release create "v$VERSION" "apps/recorder/target/release/dist/Recordem-$VERSION.dmg" \
-            --title "Recordem $VERSION" --generate-notes --target "$GITHUB_SHA"
+          set -euo pipefail
+          D=apps/recorder/target/release/dist
+          # What the app asks for: the newest version, and where its signed package is.
+          jq -n --arg v "$VERSION" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg notes "https://github.com/$GITHUB_REPOSITORY/releases/tag/v$VERSION" \
+            --rawfile sig "$D/Recordem.app.tar.gz.sig" \
+            --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/Recordem.app.tar.gz" \
+            '{version: $v, notes: $notes, pub_date: $date, platforms: {"darwin-aarch64": {signature: $sig, url: $url}}}' > "$D/latest.json"
+          cat "$D/latest.json"
+          gh release create "v$VERSION" "$D/Recordem-$VERSION.dmg" "$D/Recordem.app.tar.gz" "$D/Recordem.app.tar.gz.sig" "$D/latest.json" \
+            --title "Recordem $VERSION" --generate-notes --target "$GITHUB_SHA" --latest
 
       - uses: actions/upload-artifact@v4
         if: always()

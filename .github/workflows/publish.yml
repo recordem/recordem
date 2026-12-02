@@ -81,7 +81,7 @@ jobs:
         run: |
           cd apps/recorder/target/release/desktop-dist
           gh release create "$GITHUB_REF_NAME" recordem-desktop-darwin-arm64 recordem-parakeet-darwin-arm64 SHA256SUMS \
-            --title "Recordem Desktop SDK engine ${{ needs.plan.outputs.version }}" --generate-notes --target "$GITHUB_SHA"
+            --title "Recordem Desktop SDK engine ${{ needs.plan.outputs.version }}" --generate-notes --target "$GITHUB_SHA" --latest=false
 
       - name: Remove the signing keychain
         if: always()
