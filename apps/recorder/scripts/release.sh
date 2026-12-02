@@ -34,13 +34,6 @@ export SOURCE_DATE_EPOCH="${SOURCE_DATE_EPOCH:-$(git log -1 --format=%ct)}"
 echo "→ Recordem $VERSION, signed by: $IDENTITY"
 ../parakeet/build.sh   # the Parakeet engine's helper, bundled next to the app's executable
 ../scripts/engine.sh   # recordem-desktop, the engine the app records with, bundled next to it too
-# tauri-build copies each sidecar to ../target/release/<name>, deleting what is there first; recordem-desktop is there,
-# built by engine.sh in the same workspace, and on the CI runner tauri-build's delete fails ("Operation not
-# permitted"). Take it out of the way now (and say why, if that fails too).
-for f in ../target/release/recordem-desktop ../target/release/recordem-parakeet; do
-  [ -e "$f" ] || continue
-  rm -f "$f" 2>/dev/null || { ls -lO@ "$f" ../target/release | head -5; chflags nouchg,noschg "$f" 2>/dev/null; rm -f "$f"; }
-done
 APPLE_SIGNING_IDENTITY="$IDENTITY" cargo tauri build --bundles app
 
 notarize() {   # $1: a .zip or .dmg
