@@ -10,7 +10,7 @@
 #   RECORDEM_API_URL=… RECORDEM_AUTH_URL=… RECORDEM_WEB_URL=… apps/recorder/scripts/release.sh
 # (the addresses a fresh install points at; people can change them in the app's settings).
 # APPLE_ID / APPLE_APP_PASSWORD / APPLE_TEAM_ID replace the stored notary profile (CI). With TAURI_SIGNING_PRIVATE_KEY
-# (and _PASSWORD; ~/.recordem-secrets/updater.key locally) it also makes the signed in-app update package.
+# (and _PASSWORD) it also makes the signed in-app update package.
 set -euo pipefail
 
 SCRIPTS="$(cd "$(dirname "$0")" && pwd)"

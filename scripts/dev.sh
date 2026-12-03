@@ -42,7 +42,7 @@ window() { echo "$SESSION:$1"; }
 has_session() { tmux has-session -t "$SESSION" 2>/dev/null; }
 has_window() { has_session && tmux list-windows -t "$SESSION" -F '#W' | grep -qx "$1"; }
 
-# Through direnv, so .env and ~/.recordem-secrets load as in an interactive shell.
+# Through direnv, so .env and the secrets load as in an interactive shell.
 # The process runs with its log in a file; when it exits, the window stays open in a shell.
 line() { echo "$(command_of "$1") 2>&1 | tee $LOGS/$1.log; echo; echo '■ $1 exited — scripts/dev.sh start $1'; exec \$SHELL"; }
 
