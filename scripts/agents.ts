@@ -1,7 +1,7 @@
 // End-to-end check of the agent surface: search (notes, transcript lines, titles; isolated per workspace), the CLI
 // (signing in through its loopback redirect, then reading) and the MCP server (its OAuth challenge, then tools).
 //   bun scripts/agents.ts           (auth, api and mcp running; reads AUTH_URL / API_URL / MCP_URL / DATABASE_URL)
-// Notes are written by apps/worker with a language model; here they are put in the database directly.
+// Notes are written by apps/worker with a language model; here they are put in the database directly, over any it wrote.
 import { connect, notes } from "../packages/db/src/index";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -93,10 +93,12 @@ const res = await call("PUT", `/v1/recordings/${recId}/transcript`, { ended_at: 
 ], speakers: [{ label: "system:1", name: "Dave Newman", source: "platform", confidence: 0.9 }, { label: "mic", name: "Ana Souza", source: "platform" }] });
 step("a final transcript", res.ok);
 const db = connect(process.env.DATABASE_URL ?? "postgres://recordem:recordem@localhost:39420/recordem");
-await db.insert(notes).values({ recordingId: recId, workspaceId: me.workspace!, model: "test", language: "en",
+for (let i = 0; i < 30 && !(await call("GET", `/v1/recordings/${recId}/notes`)).ok; i++) await Bun.sleep(100);
+const written = { model: "test", language: "en",
   summary: "The team reviewed the roadmap: embeddings now run on Bedrock.",
   actionItems: [{ text: "Publish the indexing pipeline PRs", owner: "Dave Newman" }],
-  topics: [{ title: "Search infrastructure", points: ["OpenSearch talks to Bedrock for text embeddings"] }] });
+  topics: [{ title: "Search infrastructure", points: ["OpenSearch talks to Bedrock for text embeddings"] }] };
+await db.insert(notes).values({ recordingId: recId, workspaceId: me.workspace!, ...written }).onConflictDoUpdate({ target: notes.recordingId, set: written });
 const liveId = crypto.randomUUID();
 await call("POST", "/v1/recordings", { id: liveId, meeting_id: rec.meeting_id, started_at: new Date().toISOString() });
 

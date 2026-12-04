@@ -42,7 +42,8 @@ const next = (c: Context, r: { ok: boolean; data: Record<string, any> }, back: s
   : r.ok ? c.redirect(back)
   : c.redirect(`${back}${back.includes("?") ? "&" : "?"}error=${encodeURIComponent(r.data.message ?? r.data.error_description ?? "failed")}`);
 
-const query = (c: Context) => new URL(c.req.url).search.slice(1);
+/** The flow's signed query, as it came. Without the `error` added by `next`: it isn't signed, and a retry would be refused. */
+const query = (c: Context) => new URL(c.req.url).search.slice(1).split("&").filter((p) => !p.startsWith("error=")).join("&");
 
 app.get("/sign-in", (c) => {
   const q = query(c);

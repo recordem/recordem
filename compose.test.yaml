@@ -1,0 +1,105 @@
+# A whole Recordem for tests (bin/verify): built from this checkout, empty database, fixed answers instead of an LLM
+# (e2e/llm.ts), no secrets. Every service shares one network namespace (postgres's), so each is on localhost for the
+# others and for the browser, and no fixed port is taken: several runs fit on one machine.
+x-app: &app
+  image: ${VERIFY_IMAGE:-recordem-verify}
+  network_mode: service:postgres
+  environment: &env
+    NODE_ENV: production
+    DATABASE_URL: postgres://recordem:recordem@localhost:5432/recordem
+    AUTH_DATABASE_URL: postgres://recordem_auth:recordem_auth@localhost:5432/recordem
+    REDIS_URL: redis://localhost:6379
+    BETTER_AUTH_SECRET: test-only-secret-0123456789abcdef0123
+    API_SECRET: test-only-secret-0123456789abcdef0123
+    INTERNAL_SECRET: test-only-secret-0123456789abcdef0123
+    AUTH_URL: http://localhost:39410
+    API_URL: http://localhost:39411
+    MCP_URL: http://localhost:39414
+    WEB_ORIGINS: http://localhost:39412
+    STORAGE_DIR: /tmp/storage
+    WEBHOOK_ALLOW_PRIVATE: "1"
+    LLM_BASE_URL: http://localhost:39430/v1
+    LLM_MODEL: fake
+    LLM_API_KEY: fake
+
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment: { POSTGRES_USER: recordem, POSTGRES_PASSWORD: recordem, POSTGRES_DB: recordem }
+    tmpfs: [/var/lib/postgresql/data]
+    ports: ["127.0.0.1::9223"] # the browser's, below: a free port of this machine, for this machine only
+    volumes: ["./docker/postgres-init.sql:/docker-entrypoint-initdb.d/init.sql:ro"]
+    healthcheck:
+      # Over TCP: the server that runs the init scripts only listens on the socket.
+      test: pg_isready -h 127.0.0.1 -U recordem
+      interval: 1s
+      retries: 60
+  redis:
+    image: redis:7-alpine
+    network_mode: service:postgres
+  migrate:
+    <<: *app
+    build:
+      context: .
+      args: { AUTH_URL: "http://localhost:39410", API_URL: "http://localhost:39411" }
+    command: bun run db:migrate
+    depends_on: { postgres: { condition: service_healthy } }
+  auth:
+    <<: *app
+    command: bun apps/auth/src/index.ts
+    # Not "production": Better Auth's limit on sign-ups per address is off, since every test signs up from this one.
+    environment: { <<: *env, NODE_ENV: test }
+    depends_on: &migrated { migrate: { condition: service_completed_successfully }, redis: { condition: service_started } }
+    healthcheck: { test: "bun -e \"process.exit((await fetch('http://localhost:39410/healthz')).ok ? 0 : 1)\"", interval: 2s, retries: 30 }
+  api:
+    <<: *app
+    command: bun apps/api/src/index.ts
+    depends_on: *migrated
+    healthcheck: { test: "bun -e \"process.exit((await fetch('http://localhost:39411/healthz')).ok ? 0 : 1)\"", interval: 2s, retries: 30 }
+  mcp:
+    <<: *app
+    command: bun apps/mcp/src/index.ts
+    depends_on: { postgres: { condition: service_healthy } }
+    healthcheck: { test: "bun -e \"process.exit((await fetch('http://localhost:39414/healthz')).ok ? 0 : 1)\"", interval: 2s, retries: 30 }
+  worker:
+    <<: *app
+    command: bun apps/worker/src/index.ts
+    depends_on: { <<: *migrated, llm: { condition: service_started } }
+  llm:
+    <<: *app
+    command: bun /llm.ts
+    volumes: ["./e2e/llm.ts:/llm.ts:ro"]
+    depends_on: { postgres: { condition: service_healthy } }
+  web:
+    <<: *app
+    command: bun apps/web/serve.ts
+    healthcheck: { test: "bun -e \"process.exit((await fetch('http://localhost:39412/healthz')).ok ? 0 : 1)\"", interval: 2s, retries: 30 }
+    depends_on: { postgres: { condition: service_healthy } }
+
+  # The tests themselves, run one at a time by bin/verify.
+  smoke:
+    <<: *app
+    profiles: [tests]
+    user: root # it builds the CLI in packages/cli
+    command: sh -ec "for t in smoke agents sdk; do bun scripts/$$t.ts; done"
+    volumes: ["./scripts:/app/scripts:ro"]
+  e2e:
+    profiles: [tests]
+    build: ./e2e
+    network_mode: service:postgres
+    ipc: host
+    environment: { CI: "1" }
+
+  # A browser on the same localhost as the app, for `playwright-cli attach` or anything that speaks CDP (bin/verify up).
+  browser:
+    profiles: [tests]
+    image: mcr.microsoft.com/playwright:v1.65.2-noble
+    network_mode: service:postgres
+    ipc: host
+    init: true
+    command: sh -c "exec /ms-playwright/chromium_headless_shell-*/*/chrome-headless-shell --no-sandbox --remote-debugging-port=9222 about:blank"
+  cdp: # Chrome only listens on its own localhost.
+    profiles: [tests]
+    image: alpine/socat
+    network_mode: service:postgres
+    command: tcp-listen:9223,fork,reuseaddr tcp-connect:127.0.0.1:9222

@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# Does this checkout work? Builds Recordem, starts a whole one from scratch (compose.test.yaml), tests it and removes it.
+# Needs only Docker: no accounts, no keys, no ports. Screenshots, traces and logs end up in .verify/.
+#   bin/verify                 the smokes (API, agents, SDK) and the web e2e
+#   bin/verify smoke|e2e       one of them; what follows e2e goes to Playwright (bin/verify e2e -g "names a voice")
+#   bin/verify all --grep @critical   what a deploy waits for
+# To use it yourself, as a person would (one per checkout, separate from the runs above):
+#   bin/verify up              builds and starts it, with a browser for `playwright-cli attach`; again after changing code
+#   bin/verify down            removes it
+set -euo pipefail
+cd "$(dirname "${BASH_SOURCE[0]}")/.."
+
+what=${1:-all}; shift || true
+dc() { docker compose -f compose.test.yaml --profile tests "$@"; }
+name() { export COMPOSE_PROJECT_NAME=$1 VERIFY_IMAGE=$1 COMPOSE_PROGRESS=quiet; }
+
+case "$what" in
+  all | smoke | e2e) name "recordem-verify-$$" ;;
+  up | down)
+    name "recordem-qa-$(pwd -P | cksum | cut -d' ' -f1)"
+    [ "$what" = down ] && { dc down -v --remove-orphans --rmi local; docker image rm "$VERIFY_IMAGE" >/dev/null 2>&1 || true; exit; }
+    dc build migrate
+    dc up -d --wait --no-build auth api mcp worker web browser cdp
+    echo "browser  playwright-cli attach --cdp=http://$(dc port postgres 9223) && playwright-cli goto http://localhost:39412"
+    echo "logs     docker compose -p $COMPOSE_PROJECT_NAME logs api"
+    exit ;;
+  *) sed -n '2,9p' "$0"; exit 2 ;;
+esac
+
+out=.verify
+rm -rf "$out"; mkdir -p "$out"
+
+finish() {
+  local code=$?
+  dc logs --no-color auth api mcp worker web migrate >"$out/services.log" 2>&1 || true
+  dc down -v --remove-orphans --rmi local >/dev/null 2>&1 || true
+  docker image rm "$VERIFY_IMAGE" >/dev/null 2>&1 || true
+  [ "$code" = 0 ] && echo "✓ verified" || echo "✗ failed (exit $code): see $out/"
+  exit "$code"
+}
+trap finish EXIT
+
+echo "▶ building"
+dc build migrate
+[ "$what" = smoke ] || dc build e2e
+echo "▶ starting"
+dc up -d --wait --no-build auth api mcp worker web
+
+failed=0
+if [ "$what" != e2e ]; then
+  echo "▶ smokes"
+  dc run --rm -T smoke 2>&1 | tee "$out/smoke.log" || failed=1
+fi
+if [ "$what" != smoke ]; then
+  echo "▶ e2e"
+  dc run -T --name "$COMPOSE_PROJECT_NAME-e2e" e2e npx playwright test "$@" || failed=1
+  docker cp -q "$COMPOSE_PROJECT_NAME-e2e:/e2e/results/." "$out/" || true
+  docker rm -f "$COMPOSE_PROJECT_NAME-e2e" >/dev/null 2>&1 || true
+fi
+exit "$failed"

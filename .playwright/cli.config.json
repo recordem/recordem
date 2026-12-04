@@ -1,0 +1,1 @@
+{ "browser": { "isolated": true, "initScript": ["../e2e/recorder.js"] } }

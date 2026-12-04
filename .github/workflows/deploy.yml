@@ -44,6 +44,19 @@ jobs:
     steps:
       - uses: actions/checkout@v5
 
+      # A whole Recordem from scratch, the smokes and the @critical portal tests: a failure here deploys nothing. The others
+      # run in bin/verify, before a change is called done.
+      - uses: docker/setup-compose-action@v1
+      - name: Verify
+        run: bin/verify all --grep @critical
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: verify
+          path: .verify
+          include-hidden-files: true
+          retention-days: 7
+
       - name: Image tag
         run: echo "TAG=${GITHUB_SHA::8}" >> "$GITHUB_ENV"
 

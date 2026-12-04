@@ -50,6 +50,19 @@ loopback. Its dev server proxies `/v1`, `/files` and the token endpoint (`/idp`)
 
 Ports are uncommon on purpose (auth 39410, api 39411, web 39412, mcp 39414, site 39415; Postgres 39420, Redis 39421).
 
+## Testing
+
+**Done means `bin/verify` passes**: a whole Recordem from this checkout (needs only Docker, no keys), the smokes and the portal's e2e
+(`e2e/`, Playwright); screenshots, traces and logs in `.verify/`. A deploy waits for the smokes and the tests tagged `@critical` (what must
+never break: signing in, keeping what was recorded, each person seeing only theirs); keep those few. A bug found by hand gets a test
+there first. Each test signs up its own person (`user` in `e2e/fixtures.ts`); wait for what the page shows, never for a time; never loosen a
+check to make a test pass.
+
+**To use it as a person would**: `bin/verify up` (it prints how to attach `playwright-cli` to the copy's browser), `bin/verify down`. Sign up
+with any email. Calls come from the recorder: on a signed-in page, `playwright-cli eval '() => recorded({ title: "Sync", said: [["Ana Souza",
+"Hi"], ["me", "Hello"]] })'` sends one (`e2e/recorder.js`, already in every page; `live: true` leaves it going on). `life()` sends 90 days of
+meetings and says what the calendar should count; reload to see it. Notes come from fixed answers (`e2e/llm.ts`).
+
 ## License
 
 Server apps AGPL-3.0; `apps/recorder` and `packages/*` MIT. See [LICENSING.md](LICENSING.md).
