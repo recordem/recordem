@@ -225,7 +225,7 @@ function RecordingView({ rec, onChange, details, onCloseDetails }: {
   useEffect(() => {
     let last = scrollY;
     const on = () => {
-      if (innerHeight + scrollY >= document.documentElement.scrollHeight - 40) follow.current = true;
+      if (innerHeight + scrollY >= document.documentElement.scrollHeight - 100) follow.current = true;
       else if (scrollY < last) follow.current = false;
       last = scrollY;
     };
