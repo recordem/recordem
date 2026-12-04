@@ -8,6 +8,7 @@ test("the Agents page: each Copy button copies what is next to it, also on a pho
   const boxes = page.locator(".copy");
   await expect(boxes.first().locator("code")).toHaveText("http://localhost:39414/mcp");
   for (const box of await boxes.all()) {
+    if (!(await box.isVisible())) await page.locator("details").filter({ has: box }).locator("summary").click();
     await box.getByRole("button").click();
     await expect(box.getByRole("button", { name: "Copied" })).toBeVisible();
     expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(await box.locator("code").innerText());
