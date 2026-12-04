@@ -3,7 +3,7 @@
 import type { OpenAPIHono } from "@hono/zod-openapi";
 import { routes } from "@recordem/contract";
 import { meetings, notes, recordings, tracks, transcripts, type Db, type Segment, type SpeakerName } from "@recordem/db";
-import { and, asc, eq, inArray, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, lte, sql } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 import { streamSSE } from "hono/streaming";
 import type { Actor, Env } from "./auth";
@@ -19,6 +19,16 @@ const forbidden = (message: string) => new HTTPException(403, { res: Response.js
 
 const SLACK_MS = 20 * 60_000;            // a call may start a bit early or run over its slot
 const NEAR_MS = 12 * 3600_000;           // a call link is matched to meetings within half a day
+
+const LIVE_MS = 2 * 60_000;              // a recorder sends something every 2 s: silent for this long, it is gone
+
+/** Which of these meetings are being recorded now. */
+export async function liveMeetings(db: Db, ids: string[]): Promise<Set<string>> {
+  if (!ids.length) return new Set();
+  const rows = await db.select({ id: recordings.meetingId }).from(recordings).innerJoin(transcripts, eq(transcripts.recordingId, recordings.id))
+    .where(and(inArray(recordings.meetingId, ids), isNull(recordings.endedAt), eq(transcripts.status, "live"), gt(transcripts.updatedAt, new Date(Date.now() - LIVE_MS))));
+  return new Set(rows.map((r) => r.id));
+}
 
 export function mount(app: OpenAPIHono<Env>, db: Db) {
   async function recording(a: Actor, id: string, write = false) {
@@ -53,7 +63,7 @@ export function mount(app: OpenAPIHono<Env>, db: Db) {
     const [m] = await db.select().from(meetings).where(and(eq(meetings.id, c.req.valid("param").id), eq(meetings.workspaceId, a.workspace)));
     if (!m) throw notFound("meeting");
     const rs = await db.select().from(recordings).where(eq(recordings.meetingId, m.id)).orderBy(asc(recordings.startedAt));
-    return c.json({ ...meetingView(m), recordings: await Promise.all(rs.map(full)) }, 200);
+    return c.json({ ...meetingView(m, await liveMeetings(db, [m.id])), recordings: await Promise.all(rs.map(full)) }, 200);
   });
 
   app.openapi(routes.updateMeeting, async (c) => {
@@ -65,7 +75,8 @@ export function mount(app: OpenAPIHono<Env>, db: Db) {
       ? await db.update(meetings).set(set).where(where).returning()
       : await db.select().from(meetings).where(where);
     if (!m) throw notFound("meeting");
-    return c.json(meetingView(m), 200);
+    if (Object.keys(set).length) await publish(a.workspace, { type: "meeting.updated", meeting_id: m.id, recording_id: null, data: {} });
+    return c.json(meetingView(m, await liveMeetings(db, [m.id])), 200);
   });
 
   app.openapi(routes.meetingContext, async (c) => {
@@ -302,9 +313,10 @@ export function mount(app: OpenAPIHono<Env>, db: Db) {
 
   app.openapi(routes.getNotes, async (c) => {
     const r = await recording(c.get("actor"), c.req.valid("param").id);
-    const [n] = await db.select().from(notes).where(eq(notes.recordingId, r.id));
-    if (!n) throw notFound("notes");
-    return c.json(notesView(n), 200);
+    const [row] = await db.select({ n: notes, speakers: transcripts.speakers }).from(notes)
+      .leftJoin(transcripts, eq(transcripts.recordingId, notes.recordingId)).where(eq(notes.recordingId, r.id));
+    if (!row) throw notFound("notes");
+    return c.json(notesView(row.n, row.speakers ?? []), 200);
   });
 
   const AUDIO = new Set(["audio/mp4", "audio/ogg", "audio/flac"]);

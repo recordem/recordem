@@ -39,7 +39,7 @@ export function noNotes(r: Pick<Recording, "ended_at" | "transcript">) {
 export function notesText(n: Pick<Notes, "summary" | "action_items" | "topics">) {
   return [
     n.summary,
-    n.action_items.length ? `Action items:\n${n.action_items.map((a) => `- ${a.text}${a.owner ? ` (${a.owner})` : ""}`).join("\n")}` : "No action items.",
+    n.action_items.length ? `Action items:\n${n.action_items.map((a) => `- ${a.text}${a.owner ? ` (${a.owner.replace(/^system:/, "Speaker ")})` : ""}`).join("\n")}` : "No action items.",
     ...n.topics.map((t) => `${t.title}:\n${t.points.map((p) => `- ${p}`).join("\n")}`),
   ].join("\n\n");
 }

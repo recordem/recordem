@@ -45,6 +45,17 @@ const next = (c: Context, r: { ok: boolean; data: Record<string, any> }, back: s
 /** The flow's signed query, as it came. Without the `error` added by `next`: it isn't signed, and a retry would be refused. */
 const query = (c: Context) => new URL(c.req.url).search.slice(1).split("&").filter((p) => !p.startsWith("error=")).join("&");
 
+/** The same for a person signing in. It expires 10 minutes after the page opened: then the flow starts again from what the
+ * app asked for, which gives a new one. */
+async function liveQuery(c: Context) {
+  const q = query(c), p = new URLSearchParams(q);
+  if (!p.has("exp") || Number(p.get("exp")) * 1000 > Date.now() + 5_000) return q;
+  for (const k of ["sig", "exp", "ba_iat", "ba_pl", "ba_param"]) p.delete(k);
+  const res = await auth.handler(new Request(`${AUTH_URL}/api/auth/oauth2/authorize?${p}`, { headers: { accept: "text/html" } }));
+  const to = new URL(res.headers.get("location") ?? "/", AUTH_URL);
+  return to.pathname === "/sign-in" ? to.search.slice(1) : q;
+}
+
 app.get("/sign-in", (c) => {
   const q = query(c);
   return c.html(page("Sign in", `
@@ -58,8 +69,9 @@ app.get("/sign-in", (c) => {
 
 app.post("/sign-in", async (c) => {
   const f = await c.req.parseBody();
-  const r = await call(c, "/sign-in/email", { email: f.email, password: f.password, oauth_query: query(c) || undefined });
-  return next(c, r, `/sign-in?${query(c)}`);
+  const q = await liveQuery(c);
+  const r = await call(c, "/sign-in/email", { email: f.email, password: f.password, oauth_query: q || undefined });
+  return next(c, r, `/sign-in?${q}`);
 });
 
 app.get("/sign-up", (c) => {
@@ -76,8 +88,9 @@ app.get("/sign-up", (c) => {
 
 app.post("/sign-up", async (c) => {
   const f = await c.req.parseBody();
-  const r = await call(c, "/sign-up/email", { email: f.email, password: f.password, name: f.name || String(f.email).split("@")[0], oauth_query: query(c) || undefined });
-  return next(c, r, `/sign-up?${query(c)}`);
+  const q = await liveQuery(c);
+  const r = await call(c, "/sign-up/email", { email: f.email, password: f.password, name: f.name || String(f.email).split("@")[0], oauth_query: q || undefined });
+  return next(c, r, `/sign-up?${q}`);
 });
 
 // Ends the session here too, or the next sign-in would go straight back in as the same person. Only returns to a

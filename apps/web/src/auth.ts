@@ -1,5 +1,6 @@
 // Sign-in for the portal: OAuth 2.1 authorization code + PKCE as the first-party public client "recordem-web".
-// Tokens live in localStorage; the access token is refreshed (rotating refresh token) shortly before it expires.
+// Tokens live in localStorage, shared by the tabs; the access token is refreshed shortly before it expires, by one tab at a
+// time: a refresh token works once.
 const CLIENT_ID = "recordem-web";
 const SCOPE = "openid profile email offline_access meetings:read meetings:write transcripts:read audio:read calendars:read credentials:manage";
 const TOKEN_URL = __TOKEN_URL__;
@@ -14,12 +15,13 @@ function load(): Tokens | null {
   try { return JSON.parse(localStorage.getItem(KEY) ?? "null"); } catch { return null; }
 }
 function save(t: Tokens | null) {
-  try { t ? localStorage.setItem(KEY, JSON.stringify(t)) : localStorage.removeItem(KEY); } catch { /* private mode: in-memory only */ }
-  memory = t;
+  try { t ? localStorage.setItem(KEY, JSON.stringify(t)) : localStorage.removeItem(KEY); } catch { /* storage is off */ }
 }
-let memory: Tokens | null = load();
 
-export const signedIn = () => !!memory;
+export const signedIn = () => !!load();
+
+// Signed out in another tab: nothing of the account stays on this one.
+addEventListener("storage", (e) => { if (e.key === KEY && !e.newValue) location.reload(); });
 
 export async function signIn(returnTo = location.pathname + location.search) {
   const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
@@ -35,8 +37,8 @@ export async function signIn(returnTo = location.pathname + location.search) {
 
 /** Revokes the refresh token, forgets the tokens, and ends the identity provider's session (so the next sign-in asks). */
 export async function signOut() {
-  const t = memory;
-  save(null);
+  // After a refresh going on, which would sign back in.
+  const t = await navigator.locks.request(KEY, () => { const t = load(); save(null); return t; });
   if (t?.refresh) {
     await fetch(TOKEN_URL.replace(/\/token$/, "/revoke"), {
       method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -52,38 +54,48 @@ async function tokenRequest(body: Record<string, string>): Promise<Tokens> {
     body: new URLSearchParams({ client_id: CLIENT_ID, resource: __API_AUDIENCE__, ...body }),
   });
   const j = await res.json();
-  if (!res.ok) throw new Error(j.error_description ?? j.error ?? `token: ${res.status}`);
+  if (!res.ok) throw new Error(j.error_description ?? j.error ?? `token: ${res.status}`, { cause: res.status });
   return { access: j.access_token, refresh: j.refresh_token ?? null, expiresAt: Date.now() + (j.expires_in ?? 3600) * 1000 };
 }
 
+let completing: Promise<string> | null = null;
 /** Finishes the redirect back from the identity provider; returns where to go next. */
-export async function completeSignIn(): Promise<string> {
+export const completeSignIn = () => (completing ??= complete().finally(() => (completing = null)));
+
+async function complete(): Promise<string> {
   const q = new URLSearchParams(location.search);
   if (q.get("error")) throw new Error(q.get("error_description") ?? q.get("error")!);
   const state = q.get("state") ?? "";
   const saved = JSON.parse(sessionStorage.getItem(`recordem.pkce.${state}`) ?? "null") as { verifier: string; returnTo: string } | null;
-  if (!saved) throw new Error("This sign-in link expired. Try again.");
+  // Used before (back, then signed in again): another one, which doesn't ask again.
+  if (!saved) { await signIn("/"); return new Promise(() => {}); }
   sessionStorage.removeItem(`recordem.pkce.${state}`);
   save(await tokenRequest({ grant_type: "authorization_code", code: q.get("code") ?? "", redirect_uri: redirectUri(), code_verifier: saved.verifier }));
   return saved.returnTo === "/callback" ? "/" : saved.returnTo;
 }
 
-let refreshing: Promise<Tokens> | null = null;
+const fresh = (t: Tokens) => t.expiresAt - Date.now() > 60_000;
 
-/** A valid access token, refreshed when it is about to expire; sends the user to sign in when that fails. */
-export async function accessToken(): Promise<string> {
-  const t = memory;
-  if (!t) { await signIn(); throw new Error("signing in"); }
-  if (t.expiresAt - Date.now() > 60_000) return t.access;
-  if (!t.refresh) { await signIn(); throw new Error("signing in"); }
-  refreshing ??= tokenRequest({ grant_type: "refresh_token", refresh_token: t.refresh }).finally(() => (refreshing = null));
+/** New tokens, unless another tab got them meanwhile; null when the sign-in is over. */
+async function renew(): Promise<Tokens | null> {
+  const t = load();
+  if (!t || fresh(t)) return t;
+  let n: Tokens | null = null;
   try {
-    const n = await refreshing;
-    save({ ...n, refresh: n.refresh ?? t.refresh });
-    return n.access;
-  } catch {
-    save(null);
-    await signIn();
-    throw new Error("signing in");
+    if (t.refresh) n = await tokenRequest({ grant_type: "refresh_token", refresh_token: t.refresh });
+  } catch (e) {
+    // Only a refusal ends it: offline or a server restarting doesn't.
+    if (![400, 401].includes((e as Error).cause as number)) throw e;
   }
+  if (n) n.refresh ??= t.refresh;
+  save(n);
+  return n;
+}
+
+/** A valid access token, refreshed when it is about to expire; sends the user to sign in when that is refused. */
+export async function accessToken(): Promise<string> {
+  let t = load();
+  if (t && !fresh(t)) t = await navigator.locks.request(KEY, renew);
+  if (!t) { await signIn(); throw new Error("signing in"); }
+  return t.access;
 }

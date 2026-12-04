@@ -751,7 +751,7 @@ export interface components {
              */
             url: string;
             /** @description Which event types it gets */
-            events: ("recording.created" | "recording.started" | "recording.ended" | "recording.uploaded" | "recording.failed" | "recording.stop_requested" | "recording.deleted" | "meeting.deleted" | "transcript.live" | "transcript.final" | "transcript.speakers" | "participants.updated" | "track.ready" | "notes.ready")[];
+            events: ("recording.created" | "recording.started" | "recording.ended" | "recording.uploaded" | "recording.failed" | "recording.stop_requested" | "recording.deleted" | "meeting.updated" | "meeting.deleted" | "transcript.live" | "transcript.final" | "transcript.speakers" | "participants.updated" | "track.ready" | "notes.ready")[];
             /** Format: date-time */
             created_at: string;
             /**
@@ -767,7 +767,7 @@ export interface components {
              */
             url: string;
             /** @description Which event types it gets */
-            events: ("recording.created" | "recording.started" | "recording.ended" | "recording.uploaded" | "recording.failed" | "recording.stop_requested" | "recording.deleted" | "meeting.deleted" | "transcript.live" | "transcript.final" | "transcript.speakers" | "participants.updated" | "track.ready" | "notes.ready")[];
+            events: ("recording.created" | "recording.started" | "recording.ended" | "recording.uploaded" | "recording.failed" | "recording.stop_requested" | "recording.deleted" | "meeting.updated" | "meeting.deleted" | "transcript.live" | "transcript.final" | "transcript.speakers" | "participants.updated" | "track.ready" | "notes.ready")[];
         };
         Me: {
             /** @description The user id, or the client id for a machine token */
@@ -796,6 +796,8 @@ export interface components {
             starts_at: string;
             /** Format: date-time */
             ends_at: string | null;
+            /** @description It is being recorded now */
+            live: boolean;
             /** Format: date-time */
             created_at: string;
         };
@@ -814,7 +816,7 @@ export interface components {
         };
         ActionItem: {
             text: string;
-            /** @description Who took it, as named in the transcript; null when nobody did */
+            /** @description Who took it: a name, or the label of a voice without one (system:1); null when nobody did */
             owner: string | null;
         };
         Topic: {
@@ -959,14 +961,14 @@ export interface components {
             /** @description Event id (also the SSE id) */
             id: string;
             /** @enum {string} */
-            type: "recording.created" | "recording.started" | "recording.ended" | "recording.uploaded" | "recording.failed" | "recording.stop_requested" | "recording.deleted" | "meeting.deleted" | "transcript.live" | "transcript.final" | "transcript.speakers" | "participants.updated" | "track.ready" | "notes.ready";
+            type: "recording.created" | "recording.started" | "recording.ended" | "recording.uploaded" | "recording.failed" | "recording.stop_requested" | "recording.deleted" | "meeting.updated" | "meeting.deleted" | "transcript.live" | "transcript.final" | "transcript.speakers" | "participants.updated" | "track.ready" | "notes.ready";
             /** Format: date-time */
             at: string;
             /** Format: uuid */
             meeting_id: string;
             /**
              * Format: uuid
-             * @description null for meeting.deleted
+             * @description null for meeting.updated and meeting.deleted
              */
             recording_id: string | null;
             /** @description transcript.live: {from, segments}; transcript.speakers: {speakers}; participants.updated: Participants; track.ready: Track; recording.started, recording.uploaded: {ref, metadata, user}; recording.failed: {ref, metadata, user, reason, message}; others: {} */

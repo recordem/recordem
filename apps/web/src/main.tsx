@@ -9,7 +9,7 @@ import "./styles.css";
 
 function Callback() {
   const [error, setError] = useState<string | null>(null);
-  useEffect(() => { completeSignIn().then((to) => navigate(to), (e: Error) => setError(e.message)); }, []);
+  useEffect(() => { completeSignIn().then((to) => navigate(to, true), (e: Error) => setError(e.message)); }, []);
   return <div className="center">{error ? <><p className="error">{error}</p><button onClick={() => signIn("/")}>Sign in again</button></> : <p className="muted">Signing in…</p>}</div>;
 }
 

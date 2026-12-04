@@ -8,7 +8,7 @@ import { HTTPException } from "hono/http-exception";
 import { authenticate, requireScopes, type Env } from "./auth";
 import { mountCredentials } from "./credentials";
 import { serveProfiles } from "./profiles";
-import { mount } from "./recordings";
+import { liveMeetings, mount } from "./recordings";
 import { mountSearch } from "./search";
 import { mountWebhooks } from "./webhooks";
 import { files } from "./storage";
@@ -56,8 +56,9 @@ app.openapi(routes.listMeetings, async (c) => {
     .orderBy(desc(meetings.startsAt), desc(meetings.id)).limit(limit + 1);
   const page = rows.slice(0, limit);
   const last = page.at(-1);
+  const live = await liveMeetings(db, page.map((m) => m.id));
   return c.json({
-    items: page.map(meetingView),
+    items: page.map((m) => meetingView(m, live)),
     next: rows.length > limit && last ? `${last.startsAt.toISOString()}|${last.id}` : null,
   }, 200);
 });

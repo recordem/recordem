@@ -16,6 +16,7 @@ export const Meeting = z.object({
   call_key: z.string().nullable().openapi({ description: "meet:abc-defg-hij, zoom:81234567890, teams:…", example: "meet:abc-defg-hij" }),
   starts_at: z.string().datetime({ offset: true }),
   ends_at: z.string().datetime({ offset: true }).nullable(),
+  live: z.boolean().openapi({ description: "It is being recorded now" }),
   created_at: z.string().datetime({ offset: true }),
 }).openapi("Meeting");
 
@@ -153,7 +154,7 @@ export const Transcript = z.object({
 
 export const ActionItem = z.object({
   text: z.string(),
-  owner: z.string().nullable().openapi({ description: "Who took it, as named in the transcript; null when nobody did" }),
+  owner: z.string().nullable().openapi({ description: "Who took it: a name, or the label of a voice without one (system:1); null when nobody did" }),
 }).openapi("ActionItem");
 
 export const Topic = z.object({
@@ -204,10 +205,10 @@ export const TrackUrl = z.object({
 
 export const StreamEvent = z.object({
   id: z.string().openapi({ description: "Event id (also the SSE id)" }),
-  type: z.enum(["recording.created", "recording.started", "recording.ended", "recording.uploaded", "recording.failed", "recording.stop_requested", "recording.deleted", "meeting.deleted", "transcript.live", "transcript.final", "transcript.speakers", "participants.updated", "track.ready", "notes.ready"]),
+  type: z.enum(["recording.created", "recording.started", "recording.ended", "recording.uploaded", "recording.failed", "recording.stop_requested", "recording.deleted", "meeting.updated", "meeting.deleted", "transcript.live", "transcript.final", "transcript.speakers", "participants.updated", "track.ready", "notes.ready"]),
   at: datetime(),
   meeting_id: z.string().uuid(),
-  recording_id: z.string().uuid().nullable().openapi({ description: "null for meeting.deleted" }),
+  recording_id: z.string().uuid().nullable().openapi({ description: "null for meeting.updated and meeting.deleted" }),
   data: z.record(z.string(), z.unknown()).openapi({ description: "transcript.live: {from, segments}; transcript.speakers: {speakers}; participants.updated: Participants; track.ready: Track; recording.started, recording.uploaded: {ref, metadata, user}; recording.failed: {ref, metadata, user, reason, message}; others: {}" }),
 }).openapi("StreamEvent");
 

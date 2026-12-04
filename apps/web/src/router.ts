@@ -1,8 +1,12 @@
 // A tiny history router: the portal has three screens, not worth a dependency.
 import { useEffect, useState } from "react";
 
-export function navigate(to: string) {
-  history.pushState(null, "", to);
+/** The list as it was left (its month and day), for the links back to it. */
+export let list = "/";
+
+export function navigate(to: string, replace = false) {
+  if (location.pathname === "/") list = location.pathname + location.search;
+  history[replace ? "replaceState" : "pushState"](null, "", to);
   dispatchEvent(new PopStateEvent("popstate"));
 }
 

@@ -19,7 +19,7 @@ export const clock = (ms: number) => {
 
 /** "You" for the recorder's own mic; the other side by name when the voice has one, else "Them" when it is one voice,
  * numbered when several. */
-export function speakerName(s: Segment, all: Segment[], names: SpeakerName[] = []) {
+export function speakerName(s: Pick<Segment, "channel" | "speaker">, all: Segment[], names: SpeakerName[] = []) {
   if (s.channel === "mic") return "You";
   const named = names.find((n) => n.label === s.speaker);
   if (named) return named.name;

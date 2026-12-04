@@ -1,10 +1,10 @@
 // The timeline: a month calendar (days with meetings marked) next to the meetings of the month or of the picked day.
 import type { Meeting } from "@recordem/sdk";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { signOut } from "./auth";
 import { callApp, day, dayKey, duration, monthTitle, time } from "./format";
-import { link } from "./router";
+import { link, navigate } from "./router";
 
 async function monthMeetings(month: Date): Promise<Meeting[]> {
   const from = new Date(month.getFullYear(), month.getMonth(), 1);
@@ -20,25 +20,38 @@ async function monthMeetings(month: Date): Promise<Meeting[]> {
 }
 
 export function Home() {
-  const [month, setMonth] = useState(() => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), 1); });
-  const [picked, setPicked] = useState<string | null>(null);
+  // The month, or the day picked in it, is in the address (?on=2026-12 or ?on=2026-12-04): back and reload keep it.
+  const on = new URLSearchParams(location.search).get("on")?.match(/^\d{4}-\d\d(-\d\d)?$/)?.[0] ?? dayKey(new Date()).slice(0, 7);
+  const show = (on: string) => navigate(`/?on=${on}`, true);
+  const picked = on.length > 7 ? on : null;
+  const monthKey = on.slice(0, 7);
+  const month = useMemo(() => new Date(`${monthKey}-01T00:00:00`), [monthKey]);
   const [items, setItems] = useState<Meeting[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [live, setLive] = useState<Set<string>>(new Set());
+  // Calls that started or ended since the list was read, which says which ones were live then.
+  const [live, setLive] = useState<Map<string, boolean>>(new Map());
 
-  const load = useCallback(() => { monthMeetings(month).then(setItems, (e: Error) => setError(e.message)); }, [month]);
-  useEffect(() => { setItems(null); load(); }, [load]);
+  // Only the last answer asked for counts: an earlier one may come later, with another month.
+  const asked = useRef(0);
+  const load = useCallback(() => {
+    const n = ++asked.current;
+    monthMeetings(month).then(
+      (x) => { if (n === asked.current) { setItems(x); setError(null); } },
+      (e: Error) => { if (n === asked.current) setError(e.message); });
+  }, [month]);
+  useEffect(() => { setItems(null); setError(null); load(); }, [load]);
 
   // New recordings appear, and meetings being recorded show as live, without reloading.
   useEffect(() => {
     const ctl = new AbortController();
+    const mark = (id: string, on: boolean) => setLive((m) => (m.get(id) === on ? m : new Map(m).set(id, on)));
     void api.stream({
       signal: ctl.signal,
-      onOpen: load,
+      onOpen: () => { setLive(new Map()); load(); },
       onEvent: (e) => {
-        if (e.type === "transcript.live") setLive((s) => (s.has(e.meeting_id) ? s : new Set(s).add(e.meeting_id)));
-        if (e.type === "recording.ended" || e.type === "transcript.final") setLive((s) => { const n = new Set(s); n.delete(e.meeting_id); return n; });
-        if (e.type === "recording.created" || e.type === "transcript.final" || e.type === "recording.deleted" || e.type === "meeting.deleted") load();
+        if (e.type === "transcript.live") mark(e.meeting_id, true);
+        if (e.type === "recording.ended" || e.type === "transcript.final") mark(e.meeting_id, false);
+        if (e.type === "recording.created" || e.type === "transcript.final" || e.type === "recording.deleted" || e.type === "meeting.updated" || e.type === "meeting.deleted") load();
       },
     });
     return () => ctl.abort();
@@ -67,8 +80,8 @@ export function Home() {
       <div className="home">
         <aside>
           <Calendar month={month} counts={byDay} picked={picked}
-            onMonth={(d) => { setMonth(d); setPicked(null); }}
-            onPick={(k) => setPicked((p) => (p === k ? null : k))} />
+            onMonth={(d) => show(dayKey(d).slice(0, 7))}
+            onPick={(k) => show(k === picked ? monthKey : k)} />
         </aside>
         <main>
           {error && <p className="error">{error}</p>}
@@ -91,7 +104,7 @@ export function Home() {
                         <b>{m.title || "Untitled meeting"}</b>
                         <span className="muted">{[callApp(m.call_key), duration(m.starts_at, m.ends_at)].filter(Boolean).join(" · ")}</span>
                       </span>
-                      {live.has(m.id) && <span className="badge live">● Live</span>}
+                      {(live.get(m.id) ?? m.live) && <span className="badge live">● Live</span>}
                     </a>
                   </li>
                 ))}
