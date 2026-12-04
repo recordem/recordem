@@ -90,13 +90,13 @@ const res = await call("PUT", `/v1/recordings/${recId}/transcript`, { ended_at: 
   seg(1, "system:1", "We moved the embeddings from OpenAI to Bedrock last week."),
   seg(65, "mic", "Then the indexing pipeline can run locally."),
   seg(130, "system:1", "O orçamento do trimestre fecha na sexta."),
-], speakers: [{ label: "system:1", name: "Dave Newman", source: "platform", confidence: 0.9 }, { label: "mic", name: "Ana Souza", source: "platform" }] });
+], speakers: [{ label: "system:1", name: "Theo Marsh", source: "platform", confidence: 0.9 }, { label: "mic", name: "Ana Souza", source: "platform" }] });
 step("a final transcript", res.ok);
 const db = connect(process.env.DATABASE_URL ?? "postgres://recordem:recordem@localhost:39420/recordem");
 for (let i = 0; i < 30 && !(await call("GET", `/v1/recordings/${recId}/notes`)).ok; i++) await Bun.sleep(100);
 const written = { model: "test", language: "en",
   summary: "The team reviewed the roadmap: embeddings now run on Bedrock.",
-  actionItems: [{ text: "Publish the indexing pipeline PRs", owner: "Dave Newman" }],
+  actionItems: [{ text: "Publish the indexing pipeline PRs", owner: "Theo Marsh" }],
   topics: [{ title: "Search infrastructure", points: ["OpenSearch talks to Bedrock for text embeddings"] }] };
 await db.insert(notes).values({ recordingId: recId, workspaceId: me.workspace!, ...written }).onConflictDoUpdate({ target: notes.recordingId, set: written });
 const liveId = crypto.randomUUID();
@@ -106,9 +106,9 @@ await call("POST", "/v1/recordings", { id: liveId, meeting_id: rec.meeting_id, s
 const search = async (q: string, t = write, extra = "") => (await (await call("GET", `/v1/search?q=${encodeURIComponent(q)}${extra}`, undefined, t)).json()) as {
   items: { field: string; recording_id: string | null; meeting: { id: string }; segment: { speaker_name: string | null; start_ms: number } | null; notes: { part: string; text: string } | null }[]; next: string | null };
 let s = await search("bedrock");
-step("search: notes before transcript lines", s.items[0]?.field === "notes" && s.items.some((h) => h.field === "transcript" && h.segment?.speaker_name === "Dave Newman"), s.items);
+step("search: notes before transcript lines", s.items[0]?.field === "notes" && s.items.some((h) => h.field === "transcript" && h.segment?.speaker_name === "Theo Marsh"), s.items);
 s = await search("pipeline");
-step("search: an action item, with its owner", s.items.some((h) => h.notes?.part === "action_item" && h.notes.text.includes("(Dave Newman)")), s.items);
+step("search: an action item, with its owner", s.items.some((h) => h.notes?.part === "action_item" && h.notes.text.includes("(Theo Marsh)")), s.items);
 step("search: the mic line, named", s.items.some((h) => h.field === "transcript" && h.segment?.speaker_name === "Ana Souza" && h.segment.start_ms === 65_000), s.items);
 s = await search("roadmap");
 step("search: the meeting title first", s.items[0]?.field === "title" && s.items[0].meeting.id === rec.meeting_id, s.items);
@@ -128,11 +128,11 @@ step("search: another workspace finds nothing", s.items.length === 0, s.items);
 
 // 4. the CLI reads it
 r = await run("search", "bedrock");
-step("cli search", r.code === 0 && r.out.includes("notes, summary") && r.out.includes("Dave Newman: We moved the embeddings"), r);
+step("cli search", r.code === 0 && r.out.includes("notes, summary") && r.out.includes("Theo Marsh: We moved the embeddings"), r);
 r = await run("meeting", rec.meeting_id);
-step("cli meeting: notes, and why the other recording has none", r.code === 0 && r.out.includes("Publish the indexing pipeline PRs (Dave Newman)") && r.out.includes("no notes yet: still recording"), r.out);
+step("cli meeting: notes, and why the other recording has none", r.code === 0 && r.out.includes("Publish the indexing pipeline PRs (Theo Marsh)") && r.out.includes("no notes yet: still recording"), r.out);
 r = await run("transcript", recId);
-step("cli transcript: [m:ss] Name: text", r.code === 0 && r.out.includes("[1:05] Ana Souza: Then the indexing pipeline") && r.out.includes("[2:10] Dave Newman: O orçamento"), r.out);
+step("cli transcript: [m:ss] Name: text", r.code === 0 && r.out.includes("[1:05] Ana Souza: Then the indexing pipeline") && r.out.includes("[2:10] Theo Marsh: O orçamento"), r.out);
 r = await run("transcript", recId, "--since", "1:00", "--until", "2:00");
 step("cli transcript: a time range", r.out.includes("[1:05]") && !r.out.includes("[0:01]") && !r.out.includes("[2:10]"), r.out);
 r = await run("notes", recId, "--json");

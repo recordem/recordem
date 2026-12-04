@@ -32,9 +32,9 @@ test("names a voice the call app couldn't, and it stays", async ({ page, user })
 });
 
 test("a voice that says its name gets it", async ({ page, user }) => {
-  await user.recorded({ title: "First talk", said: [["Dave Newman?", "Hi, I'm Dave Newman."], ["Eva Lee?", "Hello."]] });
+  await user.recorded({ title: "First talk", said: [["Theo Marsh?", "Hi, I'm Theo Marsh."], ["Eva Lee?", "Hello."]] });
   await page.getByRole("link", { name: "First talk" }).click();
-  await expect(page.getByRole("button", { name: "Dave Newman" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Theo Marsh" })).toBeVisible();
 });
 
 test("renames a meeting, and the list follows", async ({ page, user }) => {

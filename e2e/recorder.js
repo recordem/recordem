@@ -36,7 +36,7 @@ window.life = async () => {
   const MEETINGS = [
     { title: "Weekly sync", said: [["me", "Let's start with the release."], ["Ana Souza", "The review is done. I'll publish it on Friday."], ["Bruno Lima", "Then I'll tell the customers."]] },
     { title: "Entrevista: pessoa desenvolvedora", minutes: 55, said: [["me", "Obrigado por vir. Conte sobre o seu último projeto."], ["Carla Dias", "Migramos o banco de dados sem parar o serviço."]] },
-    { title: "1:1", app: "zoom", minutes: 25, said: [["Dave Newman?", "Hi, I'm Dave Newman, we haven't met."], ["me", "Nice to meet you. I'll send you the plan."]] },
+    { title: "1:1", app: "zoom", minutes: 25, said: [["Theo Marsh?", "Hi, I'm Theo Marsh, we haven't met."], ["me", "Nice to meet you. I'll send you the plan."]] },
     { title: null, minutes: 8, said: [["Eva?", "Can you hear me?"], ["me", "Yes."], ["Someone else?", "Me too."]] },
   ];
   const months = {};
