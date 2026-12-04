@@ -20,10 +20,11 @@ export function Agents() {
             <h2>Claude</h2>
             <ol>
               <li>Open <a href="https://claude.ai/customize/connectors" target="_blank" rel="noreferrer">Connectors</a>. Click <b>+ Add</b>, then <b>Add custom connector</b>.</li>
-              <li>Name it Recordem, paste the address and click <b>Continue</b> twice.</li>
-              <li>Choose <b>Sign in now</b> and <b>Register automatically</b>. Click <b>Add</b>.</li>
-              <li>Sign in to Recordem and click <b>Allow</b>.</li>
+              <li>Paste the address and click <b>Continue</b>. If it asks for a name, type Recordem.</li>
+              <li>Keep what Claude has selected, and go on until you click <b>Add</b>.</li>
+              <li>If you see <b>Connect</b>, click it. Sign in to Recordem and click <b>Allow</b>.</li>
             </ol>
+            <p className="muted small">On Team and Enterprise, an owner has to add it first.</p>
           </section>
           <section>
             <h2>ChatGPT</h2>
@@ -33,7 +34,7 @@ export function Agents() {
               <li>Check <b>I understand and want to continue</b>. Click <b>Create as a plugin</b>.</li>
               <li>Install it, sign in to Recordem and click <b>Allow</b>.</li>
             </ol>
-            <p className="muted small">Needs ChatGPT Pro, Business, Enterprise or Edu.</p>
+            <p className="muted small">Needs ChatGPT Pro, Business, Enterprise or Edu. In a company or school, an admin may have to add it.</p>
           </section>
           <section>
             <h2>Claude Code</h2>
