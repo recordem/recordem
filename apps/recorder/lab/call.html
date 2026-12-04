@@ -44,6 +44,8 @@ async function show(name) {
   morph(call, next);
 }
 
+// Once the page has loaded: until then, Chrome holds back what it tells the recorder about changes.
+addEventListener("load", () => setTimeout(async () => {
 const { silent, lines } = await (await fetch("/scenario")).json();
 await show(silent);
 const mic = await navigator.mediaDevices.getUserMedia({ audio: true });   // what makes it a call to the recorder
@@ -57,4 +59,5 @@ for (const [i, l] of lines.entries()) {
 }
 for (const t of mic.getTracks()) t.stop();   // they hang up
 await fetch("/left", { method: "POST" });
+}));
 </script>
