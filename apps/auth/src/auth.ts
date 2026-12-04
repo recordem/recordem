@@ -3,7 +3,7 @@
 import { oauthProvider } from "@better-auth/oauth-provider";
 import { CLAIMS, SCOPES } from "@recordem/contract";
 import { betterAuth } from "better-auth";
-import { APIError } from "better-auth/api";
+import { APIError, createAuthMiddleware } from "better-auth/api";
 import { jwt, organization } from "better-auth/plugins";
 import { Pool } from "pg";
 
@@ -51,6 +51,16 @@ export const auth = betterAuth({
   disabledPaths: ["/token"],
   // The portal calls the token endpoint from its own origin.
   trustedOrigins: [AUTH_URL, ...(process.env.WEB_ORIGINS ?? "http://localhost:39412").split(",")],
+  hooks: {
+    // A client that registers without an application_type counts as "web", which may only return to https. MCP clients
+    // on the person's computer return to http://127.0.0.1 and often don't say what they are: they are native apps.
+    before: createAuthMiddleware(async (ctx) => {
+      if (ctx.path !== "/oauth2/register" || ctx.body?.application_type) return;
+      const uris: unknown = ctx.body?.redirect_uris;
+      if (!Array.isArray(uris) || !uris.some((u) => /^http:/i.test(String(u)))) return;
+      return { context: { body: { ...ctx.body, application_type: "native" } } };
+    }),
+  },
   databaseHooks: {
     user: {
       create: {
