@@ -1,5 +1,6 @@
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
+import { Agents } from "./Agents";
 import { completeSignIn, signedIn, signIn } from "./auth";
 import { Home } from "./Home";
 import { MeetingPage } from "./Meeting";
@@ -25,6 +26,7 @@ function App() {
       </div>
     );
   }
+  if (path.startsWith("/agents")) return <Agents />;
   if (path.startsWith("/settings")) return <Settings />;
   const m = path.match(/^\/m\/([0-9a-f-]{36})/);
   return m ? <MeetingPage id={m[1]} /> : <Home />;

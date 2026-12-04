@@ -138,6 +138,26 @@ button.icon:hover, button.icon[aria-expanded="true"] { background: var(--soft); 
 @media (max-width: 520px) { .details dl div { grid-template-columns: 1fr; gap: 0; } }
 
 .top-actions { display: flex; align-items: center; gap: 12px; }
+.agents h1 { font-size: 22px; }
+.agents > p { margin: 4px 0 12px; }
+.agents a { text-decoration: underline; text-underline-offset: 2px; }
+.agents .small { padding: 0; }
+.apps { display: grid; grid-template-columns: 1fr 1fr; gap: 32px 48px; margin-top: 32px; }
+.apps section { min-width: 0; }
+.apps h2 { font-size: 17px; margin-bottom: 6px; }
+.apps :is(ol, ul) { margin: 0; padding-left: 20px; }
+.apps li { margin: 6px 0; }
+.apps p { margin: 6px 0 0; }
+.apps p + h2 { margin-top: 24px; }
+.copy { display: flex; align-items: center; gap: 12px; padding: 8px 8px 8px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.copy code { flex: 1; min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
+.copy button.small { flex: none; padding: 5px 10px; }
+.apps .copy { margin: 6px 0 12px; }
+.apps .cli { grid-column: 1 / -1; }
+.cli ol { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 36px; }
+@media (max-width: 760px) { .apps, .cli ol { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 400px) { .top-actions { gap: 4px; white-space: nowrap; } }
+
 .settings { max-width: 760px; }
 .settings h1 { font-size: 22px; margin-bottom: 20px; }
 .settings :is(p, span, div).small { padding: 0; }
