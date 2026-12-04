@@ -230,3 +230,34 @@ test("changing the audio track stays at the same moment", async ({ page, user })
   await expect(page.locator("audio")).not.toHaveAttribute("src", before!);
   await expect.poll(() => page.locator("audio").evaluate((a: HTMLAudioElement) => a.currentTime)).toBeGreaterThanOrEqual(5);
 });
+
+test("the link back to the list keeps the month and day, also after a reload", async ({ page, user }) => {
+  await user.recorded({ title: "On the 10th", at: monthsAgo(1, 10), said: [["me", "Hi."]] });
+  await page.getByRole("button", { name: "Previous month" }).click();
+  await page.locator(".calendar").getByRole("button", { name: /^10/ }).click();
+  await page.getByRole("link", { name: "On the 10th" }).click();
+  await expect(page.getByRole("heading", { name: "On the 10th" })).toBeVisible();
+  await page.reload();
+  await page.getByRole("link", { name: "All meetings" }).click();
+  await expect(page.locator(".cell.picked")).toHaveText("10");
+});
+
+test("an address with a month that doesn't exist still shows the calendar", async ({ page, user }) => {
+  await page.goto("/?on=2026-13-01");
+  await expect(page.getByRole("button", { name: "Previous month" })).toBeVisible();
+});
+
+test("a call whose recorder went silent stops being live in a list left open", async ({ page, user }) => {
+  await page.clock.install();
+  await page.reload();
+  const { recording_id } = await user.recorded({ ...CALL, live: true });
+  await expect(page.getByText("● Live")).toBeVisible();
+  await send(page, "POST", `/recordings/${recording_id}/live`, { from: 3, segments: [{ start_ms: 15_000, end_ms: 16_000, channel: "mic", speaker: "mic", text: "One more thing." }] });
+  // Two minutes later, as the api says it then.
+  await page.route(/\/v1\/meetings\?/, async (route) => {
+    const response = await route.fetch(), json = await response.json();
+    await route.fulfill({ response, json: { ...json, items: json.items.map((m: object) => ({ ...m, live: false })) } });
+  });
+  await page.clock.runFor(3 * 60_000);
+  await expect(page.getByText("● Live")).toHaveCount(0);
+});

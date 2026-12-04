@@ -101,3 +101,21 @@ test("a key that couldn't be copied isn't called copied", async ({ page, user })
   await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
   await expect(page.getByRole("button", { name: "Copied" })).toHaveCount(0);
 });
+
+test("signing in as someone else leaves nothing of the first person in the other tabs", async ({ page, user, context }) => {
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+  await signUp(page, `second+${user.email}`);
+  await user.recorded({ title: "Private talk", said: [["me", "Hello."]] });
+  const other = await context.newPage();
+  await other.goto("/");
+  await expect(other.getByRole("link", { name: "Private talk" })).toBeVisible();
+  // Back to the form, and in as the first person without signing out.
+  await page.goBack();
+  await page.getByRole("link", { name: "Sign in" }).click();
+  await page.getByLabel("Email").fill(user.email);
+  await page.getByLabel("Password").fill(PASSWORD);
+  await page.getByRole("button", { name: "Sign in" }).click();
+  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+  await expect(other.getByRole("link", { name: "Private talk" })).toHaveCount(0);
+});
