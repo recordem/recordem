@@ -44,7 +44,7 @@ sdk.addEventListener("realtime-event", ({ event, data }) => {
   if (event === "transcript.data") console.log(\`\${data.name}: \${data.text}\`);
 });`;
 
-export const AGENT = `# Any MCP client (Claude, ChatGPT, your editor): add it, sign in
+export const AGENT = `# Claude, ChatGPT, your editor: steps for each at recordem.dev/connect
 https://mcp.recordem.dev/mcp
 
 # Or the command line

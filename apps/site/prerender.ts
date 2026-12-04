@@ -1,8 +1,11 @@
-// Writes the server-rendered page into dist/index.html, in place of <!--app-->.
+// Writes each server-rendered page into its file in dist/, in place of <!--app-->.
 import { rmSync } from "node:fs";
 
-const { render } = await import("./.ssr/entry-server.js");
-const file = Bun.file(new URL("./dist/index.html", import.meta.url));
-await Bun.write(file, (await file.text()).replace("<!--app-->", render()));
+const { pages } = await import("./.ssr/entry-server.js") as { pages: Record<string, () => string> };
+for (const [name, render] of Object.entries(pages)) {
+  const file = Bun.file(new URL(`./dist/${name}`, import.meta.url));
+  const markup = render();
+  await Bun.write(file, (await file.text()).replace("<!--app-->", () => markup));
+  console.log(`prerendered dist/${name}`);
+}
 rmSync(new URL("./.ssr", import.meta.url), { recursive: true });
-console.log("prerendered dist/index.html");

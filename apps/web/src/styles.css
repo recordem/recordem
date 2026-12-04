@@ -137,7 +137,11 @@ button.icon:hover, button.icon[aria-expanded="true"] { background: var(--soft); 
 .details dl { margin-bottom: 16px; }
 @media (max-width: 520px) { .details dl div { grid-template-columns: 1fr; gap: 0; } }
 
-.top-actions { display: flex; align-items: center; gap: 12px; }
+.top-actions { display: flex; align-items: center; gap: 12px; white-space: nowrap; }
+@media (max-width: 520px) { .top-actions { gap: 4px; } .top-actions a.small { padding: 5px 4px; } }
+a.inline { text-decoration: underline; text-underline-offset: 2px; }
+.connect h1 { font-size: 22px; margin-bottom: 4px; }
+.connect > p { margin: 0 0 32px; max-width: 60ch; }
 .settings { max-width: 760px; }
 .settings h1 { font-size: 22px; margin-bottom: 20px; }
 .settings :is(p, span, div).small { padding: 0; }

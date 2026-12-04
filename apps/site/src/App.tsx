@@ -1,17 +1,14 @@
 // The landing page (recordem.dev). One bold element, the hero: the call itself, drawn edge to edge as audio bars
 // colored by who is speaking, with what they said underneath. Everything after it stays quiet.
 import { Architecture } from "./Architecture";
+import { Footer, Header } from "./Chrome";
 import { CodeBlock, CodeTabs } from "./Code";
 import { NoBot } from "./NoBot";
 import {
-  AGENT, APP, BACKEND, CALL_END, clock, DESKTOP, DOWNLOAD, GITHUB, LINES, NOTES, NOTES_AT, PLATFORMS, SELF_HOST,
+  AGENT, BACKEND, CALL_END, clock, DESKTOP, DOWNLOAD, GITHUB, LINES, NOTES, NOTES_AT, PLATFORMS, SELF_HOST,
   useCallTime, VOICES, type Voice,
 } from "./content";
 import "./styles.css";
-
-function Wordmark() {
-  return <a className="wordmark" href="/" aria-label="Recordem home"><span className="dot" aria-hidden="true" />recordem</a>;
-}
 
 // The bars of the call: one every BAR seconds, each with the voice speaking at that moment (or none) and a height
 // that only depends on its index, so the server and the browser draw the same thing.
@@ -118,19 +115,7 @@ const Check = () => (
 export function App() {
   return (
     <div className="page">
-      <a className="skip" href="#main">Skip to content</a>
-      <header className="nav">
-        <div className="wrap nav-in">
-          <Wordmark />
-          <nav aria-label="Main">
-            <a href="#developers">Developers</a>
-            <a href="#self-host">Self-host</a>
-            <a href="#pricing">Pricing</a>
-            <a href={GITHUB}>GitHub</a>
-          </nav>
-          <a className="btn ghost small" href={APP}>Sign in</a>
-        </div>
-      </header>
+      <Header />
 
       <main id="main">
         <Hero />
@@ -166,6 +151,7 @@ export function App() {
                 Recordem is one OpenAPI contract. The web app, the CLI and the MCP server use the same API you do, with
                 typed clients for your backend and your desktop app.
               </p>
+              <p><a className="link" href="/connect">Connect your agent, step by step</a></p>
               <p><a className="link" href={`${GITHUB}/tree/main/packages/sdk`}>SDK reference</a></p>
             </header>
             <div className="editor">
@@ -226,19 +212,7 @@ export function App() {
         </section>
       </main>
 
-      <footer className="foot">
-        <div className="wrap foot-in">
-          <div>
-            <Wordmark />
-            <p>Meeting memory, without the bot.</p>
-          </div>
-          <nav aria-label="Footer">
-            <a href={APP}>Sign in</a>
-            <a href={GITHUB}>GitHub</a>
-            <a href={`${GITHUB}/blob/main/LICENSING.md`}>License</a>
-          </nav>
-        </div>
-      </footer>
+      <Footer />
     </div>
   );
 }

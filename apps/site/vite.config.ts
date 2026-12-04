@@ -1,5 +1,5 @@
-// The landing page (recordem.dev). `bun run build` builds the client, then renders the page once on the server
-// (prerender.ts) so dist/index.html carries the full markup; the client only hydrates it for the live demo and tabs.
+// The site (recordem.dev): the landing page and /connect. `bun run build` builds the client, then renders each page once on the
+// server (prerender.ts) so dist/*.html carry the full markup; the client only hydrates them for what moves.
 import react from "@vitejs/plugin-react";
 import { defineConfig, type Plugin } from "vite";
 
@@ -18,6 +18,8 @@ const umami = (): Plugin => ({
 
 export default defineConfig({
   plugins: [react(), umami()],
+  appType: "mpa",
+  build: { rollupOptions: { input: ["index.html", "connect.html"] } },
   server: { host: "0.0.0.0", port: Number(process.env.SITE_PORT ?? 39415), strictPort: true },
   preview: { host: "0.0.0.0", port: Number(process.env.SITE_PORT ?? 39415), strictPort: true },
 });

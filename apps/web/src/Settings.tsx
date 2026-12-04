@@ -68,7 +68,8 @@ export function Settings() {
             <div className="section-head">
               <div>
                 <h2>Keys</h2>
-                <p className="muted small">Let your own apps, like a backend, record calls and read meetings in this workspace.</p>
+                <p className="muted small">Let your own apps, like a backend, record calls and read meetings in this workspace.
+                  Claude, ChatGPT and other agents don’t need one: <a className="inline" {...link("/connect")}>connect them here</a>.</p>
               </div>
               {active.length > 0 && <button className="small" onClick={() => setMaking(true)}>New key</button>}
             </div>

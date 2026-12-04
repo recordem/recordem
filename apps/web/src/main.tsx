@@ -1,6 +1,7 @@
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { completeSignIn, signedIn, signIn } from "./auth";
+import { Connect } from "./Connect";
 import { Home } from "./Home";
 import { MeetingPage } from "./Meeting";
 import { navigate, usePath } from "./router";
@@ -25,6 +26,7 @@ function App() {
       </div>
     );
   }
+  if (path.startsWith("/connect")) return <Connect />;
   if (path.startsWith("/settings")) return <Settings />;
   const m = path.match(/^\/m\/([0-9a-f-]{36})/);
   return m ? <MeetingPage id={m[1]} /> : <Home />;

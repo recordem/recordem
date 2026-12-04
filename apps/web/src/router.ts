@@ -1,4 +1,4 @@
-// A tiny history router: the portal has three screens, not worth a dependency.
+// A tiny history router: the portal has four screens, not worth a dependency.
 import { useEffect, useState } from "react";
 
 export function navigate(to: string) {

@@ -10,7 +10,8 @@ apps/auth/          identity provider: better-auth, organizations (= workspaces)
 apps/api/           Hono + @hono/zod-openapi: REST (/v1) and SSE (/v1/stream); verifies tokens, never logs anyone in
 apps/worker/        BullMQ workers: webhook delivery; meeting notes from a language model (any OpenAI-compatible API)
 apps/web/           portal (Vite + React): calendar, meeting page, live transcript; a client of packages/sdk
-apps/site/          landing page at recordem.dev (Vite + React, prerendered to static HTML; `bun run --filter @recordem/site dev`)
+apps/site/          recordem.dev: landing page and /connect (Vite + React, prerendered to static HTML; `bun run --filter @recordem/site dev`);
+                    src/connect/ holds how to connect each agent, which the portal shows too
 apps/mcp/           MCP server for agents (streamable HTTP, /mcp): an OAuth protected resource, a client of packages/sdk
 apps/recorder/      macOS menu-bar recorder (Tauri 2, Rust): the app around recordem-desktop, the engine that detects calls,
                     records, transcribes locally and sends with an upload token (the Desktop SDK; see its README)

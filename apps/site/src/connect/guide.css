@@ -1,0 +1,39 @@
+/* The connection guide, on the site and in the portal: colors come from whichever page it is on. */
+.guide { display: grid; grid-template-columns: 250px minmax(0, 640px); gap: 56px; align-items: start; font-size: 16px; line-height: 1.6; }
+.guide :is(h2, h3, p, ul, ol, dl, dd, pre) { margin: 0; padding: 0; }
+.guide .g-pick h2 { font-size: 17px; font-weight: 650; letter-spacing: -0.015em; }
+.guide .g-pick h3 { margin: 18px 0 6px; font-size: 13px; font-weight: 560; color: var(--muted); }
+.guide .g-pick ul { list-style: none; display: grid; gap: 2px; }
+.guide .g-pick a { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: 10px; padding: 8px 12px; border-radius: 8px; line-height: 1.4; }
+.guide .g-pick a b { font-size: 15px; font-weight: 560; }
+.guide .g-pick a span { font-size: 12.5px; color: var(--muted); }
+.guide .g-pick a:hover { background: var(--soft); }
+.guide .g-pick a[aria-current] { background: var(--fg); color: var(--bg); }
+.guide .g-pick a[aria-current] span { color: inherit; opacity: 0.7; }
+
+.guide .g-guide { scroll-margin-top: 16px; }
+.guide .g-guide h2 { font-size: 24px; line-height: 1.2; font-weight: 650; letter-spacing: -0.03em; }
+.guide .g-guide h3 { margin: 32px 0 10px; font-size: 16px; font-weight: 650; letter-spacing: -0.015em; }
+.guide .g-who { margin-top: 8px; color: var(--muted); }
+.guide .g-notice { margin-top: 20px; padding: 12px 16px; border-radius: 10px; background: var(--accent-soft); }
+.guide .g-guide ul { padding-left: 20px; display: grid; gap: 4px; }
+.guide .g-guide ol { list-style: none; counter-reset: step; display: grid; gap: 18px; }
+.guide .g-guide ol li { counter-increment: step; position: relative; padding-left: 40px; min-height: 28px; }
+.guide .g-guide ol li::before { content: counter(step); position: absolute; left: 0; top: 0; display: grid; place-items: center; width: 26px; height: 26px; border-radius: 50%; background: var(--soft); font-size: 13px; font-weight: 650; }
+.guide .g-guide dt { font-weight: 600; }
+.guide .g-guide dd { color: var(--muted); margin-bottom: 14px; }
+.guide .g-link { text-decoration: underline; text-decoration-color: var(--muted); text-underline-offset: 3px; }
+.guide .g-link:hover { text-decoration-color: var(--accent); }
+.guide .g-inline { font: 0.87em ui-monospace, "SF Mono", Menlo, monospace; padding: 1px 5px; border-radius: 4px; background: var(--soft); overflow-wrap: anywhere; }
+
+.guide .g-code { display: flex; align-items: flex-start; gap: 8px; margin-top: 10px; padding: 6px 6px 6px 14px; border: 1px solid var(--line); border-radius: 10px; background: var(--panel); }
+.guide .g-code pre { flex: 1; min-width: 0; padding: 6px 0; white-space: pre-wrap; overflow-wrap: anywhere; font: 13.5px/1.6 ui-monospace, "SF Mono", Menlo, monospace; }
+.guide .g-code code { font: inherit; padding: 0; background: none; }
+.guide .g-code button { flex: none; min-width: 76px; height: 34px; padding: 0 12px; border: 0; border-radius: 7px; background: var(--soft); color: var(--fg); font: inherit; font-size: 13px; font-weight: 560; cursor: pointer; }
+.guide .g-code button:hover { background: var(--line); }
+
+@media (max-width: 860px) {
+  .guide { grid-template-columns: minmax(0, 1fr); gap: 40px; }
+  .guide .g-pick ul { grid-template-columns: 1fr 1fr; gap: 8px; }
+  .guide .g-pick a { display: grid; height: 100%; align-content: start; border: 1px solid var(--line); background: var(--panel); }
+}

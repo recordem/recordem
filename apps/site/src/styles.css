@@ -67,7 +67,7 @@ html { scroll-behavior: smooth; scroll-padding-top: 72px; }
 .page .nav nav { display: flex; gap: 28px; margin-left: auto; font-size: 14px; color: var(--muted); }
 .page .nav nav a { transition: color 0.2s; }
 .page .nav nav a:hover { color: var(--fg); }
-@media (max-width: 760px) { .page .nav nav { display: none; } .page .nav .btn { margin-left: auto; } }
+@media (max-width: 760px) { .page .nav nav a:not(.always) { display: none; } .page .nav-in { gap: 16px; } }
 
 /* Hero */
 .page .hero { padding-top: 88px; padding-bottom: 72px; text-align: center; }
@@ -249,6 +249,13 @@ html { scroll-behavior: smooth; scroll-padding-top: 72px; }
   .page .plans { grid-template-columns: 1fr; gap: 16px; margin-top: 36px; }
   .page .plan { padding: 28px 24px; }
 }
+
+/* /connect: the guide itself is styled by connect/guide.css */
+.page .connect-head { padding-top: 72px; padding-bottom: 56px; }
+.page .connect-head h1 { font-size: clamp(34px, 5vw, 56px); line-height: 1.05; letter-spacing: -0.04em; font-weight: 650; text-wrap: balance; }
+.page .connect-head p { text-wrap: balance; margin-top: 18px; font-size: 18px; color: var(--muted); }
+.page .connect-guide { padding-bottom: 128px; }
+@media (max-width: 640px) { .page .connect-head { padding-top: 40px; padding-bottom: 36px; } .page .connect-guide { padding-bottom: 80px; } }
 
 /* Footer */
 .page .foot { border-top: 1px solid var(--line); }
