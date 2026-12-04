@@ -55,7 +55,7 @@ export function Settings() {
     <div className="shell">
       <header className="top">
         <a className="brand" {...link("/")}><span className="dot" /> Recordem</a>
-        <a className="muted small" {...link(list)}>← All meetings</a>
+        <a className="muted small" {...link(list())}>← All meetings</a>
       </header>
       <main className="settings">
         <h1>Settings</h1>

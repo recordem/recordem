@@ -21,22 +21,26 @@ async function monthMeetings(month: Date): Promise<Meeting[]> {
 
 export function Home() {
   // The month, or the day picked in it, is in the address (?on=2026-12 or ?on=2026-12-04): back and reload keep it.
-  const on = new URLSearchParams(location.search).get("on")?.match(/^\d{4}-\d\d(-\d\d)?$/)?.[0] ?? dayKey(new Date()).slice(0, 7);
+  const on = new URLSearchParams(location.search).get("on")?.match(/^\d{4}-(0[1-9]|1[0-2])(-\d\d)?$/)?.[0] ?? dayKey(new Date()).slice(0, 7);
   const show = (on: string) => navigate(`/?on=${on}`, true);
   const picked = on.length > 7 ? on : null;
   const monthKey = on.slice(0, 7);
   const month = useMemo(() => new Date(`${monthKey}-01T00:00:00`), [monthKey]);
   const [items, setItems] = useState<Meeting[] | null>(null);
   const [error, setError] = useState<string | null>(null);
-  // Calls that started or ended since the list was read, which says which ones were live then.
-  const [live, setLive] = useState<Map<string, boolean>>(new Map());
+  // Calls that started or ended, and when: newer than the list, which says which ones were live when it was read.
+  const [live, setLive] = useState<Map<string, { on: boolean; at: number }>>(new Map());
 
   // Only the last answer asked for counts: an earlier one may come later, with another month.
   const asked = useRef(0);
   const load = useCallback(() => {
-    const n = ++asked.current;
+    const n = ++asked.current, at = Date.now();
     monthMeetings(month).then(
-      (x) => { if (n === asked.current) { setItems(x); setError(null); } },
+      (x) => {
+        if (n !== asked.current) return;
+        setItems(x); setError(null);
+        setLive((m) => new Map([...m].filter(([, e]) => e.at >= at)));
+      },
       (e: Error) => { if (n === asked.current) setError(e.message); });
   }, [month]);
   useEffect(() => { setItems(null); setError(null); load(); }, [load]);
@@ -44,10 +48,10 @@ export function Home() {
   // New recordings appear, and meetings being recorded show as live, without reloading.
   useEffect(() => {
     const ctl = new AbortController();
-    const mark = (id: string, on: boolean) => setLive((m) => (m.get(id) === on ? m : new Map(m).set(id, on)));
+    const mark = (id: string, on: boolean) => setLive((m) => new Map(m).set(id, { on, at: Date.now() }));
     void api.stream({
       signal: ctl.signal,
-      onOpen: () => { setLive(new Map()); load(); },
+      onOpen: load,
       onEvent: (e) => {
         if (e.type === "transcript.live") mark(e.meeting_id, true);
         if (e.type === "recording.ended" || e.type === "transcript.final") mark(e.meeting_id, false);
@@ -56,6 +60,15 @@ export function Home() {
     });
     return () => ctl.abort();
   }, [load]);
+
+  const isLive = (m: Meeting) => live.get(m.id)?.on ?? m.live;
+  // A recorder that went silent sends no event: only the list tells.
+  const anyLive = !!items?.some(isLive);
+  useEffect(() => {
+    if (!anyLive) return;
+    const t = setInterval(load, 60_000);
+    return () => clearInterval(t);
+  }, [anyLive, load]);
 
   const byDay = useMemo(() => {
     const m = new Map<string, Meeting[]>();
@@ -105,7 +118,7 @@ export function Home() {
                         <b>{m.title || "Untitled meeting"}</b>
                         <span className="muted">{[callApp(m.call_key), duration(m.starts_at, m.ends_at)].filter(Boolean).join(" · ")}</span>
                       </span>
-                      {(live.get(m.id) ?? m.live) && <span className="badge live">● Live</span>}
+                      {isLive(m) && <span className="badge live">● Live</span>}
                     </a>
                   </li>
                 ))}

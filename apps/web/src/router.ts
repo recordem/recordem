@@ -2,10 +2,10 @@
 import { useEffect, useState } from "react";
 
 /** The list as it was left (its month and day), for the links back to it. */
-export let list = "/";
+export const list = () => sessionStorage.getItem("recordem.list") ?? "/";
 
 export function navigate(to: string, replace = false) {
-  if (location.pathname === "/") list = location.pathname + location.search;
+  if (location.pathname === "/") sessionStorage.setItem("recordem.list", location.pathname + location.search);
   history[replace ? "replaceState" : "pushState"](null, "", to);
   dispatchEvent(new PopStateEvent("popstate"));
 }

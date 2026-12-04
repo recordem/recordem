@@ -20,8 +20,15 @@ function save(t: Tokens | null) {
 
 export const signedIn = () => !!load();
 
-// Signed out in another tab: nothing of the account stays on this one.
-addEventListener("storage", (e) => { if (e.key === KEY && !e.newValue) location.reload(); });
+/** Whose tokens they are: the person and the workspace. */
+function account(t: Tokens | null) {
+  if (!t) return null;
+  const { sub, workspace } = JSON.parse(atob(t.access.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
+  return `${sub} ${workspace}`;
+}
+/** Who this tab shows. Signed out, or in as someone else, in another tab: nothing of them stays on this one. */
+let shown = account(load());
+addEventListener("storage", (e) => { if (e.key === KEY && account(load()) !== shown) location.reload(); });
 
 export async function signIn(returnTo = location.pathname + location.search) {
   const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
@@ -70,7 +77,9 @@ async function complete(): Promise<string> {
   // Used before (back, then signed in again): another one, which doesn't ask again.
   if (!saved) { await signIn("/"); return new Promise(() => {}); }
   sessionStorage.removeItem(`recordem.pkce.${state}`);
-  save(await tokenRequest({ grant_type: "authorization_code", code: q.get("code") ?? "", redirect_uri: redirectUri(), code_verifier: saved.verifier }));
+  const t = await tokenRequest({ grant_type: "authorization_code", code: q.get("code") ?? "", redirect_uri: redirectUri(), code_verifier: saved.verifier });
+  // After a refresh going on in another tab, which would put back who was signed in.
+  await navigator.locks.request(KEY, () => { save(t); shown = account(t); });
   return saved.returnTo === "/callback" ? "/" : saved.returnTo;
 }
 
@@ -97,5 +106,7 @@ export async function accessToken(): Promise<string> {
   let t = load();
   if (t && !fresh(t)) t = await navigator.locks.request(KEY, renew);
   if (!t) { await signIn(); throw new Error("signing in"); }
+  // A tab that was asleep may not have heard of it yet.
+  if (account(t) !== shown) { location.reload(); throw new Error("signed in as someone else"); }
   return t.access;
 }

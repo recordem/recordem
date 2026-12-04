@@ -31,7 +31,7 @@ export function MeetingPage({ id }: { id: string }) {
   const removeMeeting = async () => {
     const n = meeting?.recordings.length ?? 0;
     if (!confirm(`Delete this meeting${n ? ` and its ${n > 1 ? `${n} recordings` : "recording"} (transcripts and audio)` : ""}? This can't be undone.`)) return;
-    await api.meetings.delete(id).then(() => navigate(list), (e: Error) => setError(e.message));
+    await api.meetings.delete(id).then(() => navigate(list()), (e: Error) => setError(e.message));
   };
 
   if (error) return <Frame><p className="error">{error}</p></Frame>;
@@ -135,7 +135,7 @@ function Frame({ children }: { children: React.ReactNode }) {
     <div className="shell">
       <header className="top">
         <a className="brand" {...link("/")}><span className="dot" /> Recordem</a>
-        <a className="muted small" {...link(list)}>← All meetings</a>
+        <a className="muted small" {...link(list())}>← All meetings</a>
       </header>
       <main className="meeting">{children}</main>
     </div>
