@@ -108,9 +108,6 @@ fn line(t_ms: u64, s: &Scrape) -> Line {
 /// Watches `bundle` (the call's app) on a thread of its own until `stop`; `started` is the recording's sample 0. Each
 /// line read also goes to `latest`.
 pub fn watch(bundle: String, dir: PathBuf, started: Instant, stop: CancellationToken, latest: Latest) {
-    if !recordem_ax::is_trusted() {
-        return;
-    }
     let all = crate::profiles::current();
     if all.for_app(&bundle, None).is_empty() {
         return;
@@ -127,8 +124,17 @@ pub fn watch(bundle: String, dir: PathBuf, started: Instant, stop: CancellationT
         let mut speaking_class: Option<String> = None;
         let mut judged = Instant::now();
         let mut last_good: Option<(u64, recordem_ax::AxNode)> = None;
+        // Not allowed to look: said once, so the server knows why nobody has a name, and read as soon as it is allowed.
+        if !recordem_ax::is_trusted() {
+            let event = serde_json::json!({ "event": "report", "issue": "no_accessibility" });
+            REPORTS.lock().unwrap().push(crate::api::ReaderReport { t_ms: 0, profile: "none".into(), revision: 0, app_version: None, event });
+        }
         while !stop.is_cancelled() {
             let tick = Instant::now();
+            if !recordem_ax::is_trusted() {
+                std::thread::sleep(Duration::from_secs(2));
+                continue;
+            }
             // The app may restart during the call (Teams does): look it up again whenever it is gone.
             if pid.is_none() {
                 pid = recordem_ax::pid_of(&bundle).map(|p| (p, recordem_ax::app_version(p)));

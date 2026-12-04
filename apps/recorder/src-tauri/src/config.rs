@@ -62,6 +62,9 @@ pub struct Config {
     /// The permissions step was seen through once (it comes back by itself if a required permission goes missing).
     #[serde(default)]
     pub onboarded: bool,
+    /// They chose to go on without the Accessibility permission: nobody else in a call gets a name.
+    #[serde(default)]
+    pub unnamed: bool,
 }
 
 /// Where the server lives; a build for a deployment sets RECORDEM_API_URL / RECORDEM_AUTH_URL / RECORDEM_WEB_URL.

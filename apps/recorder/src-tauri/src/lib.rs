@@ -356,6 +356,11 @@ fn permissions_ready(app: &AppHandle) -> bool {
     !all.is_empty() && all.iter().filter(|p| p.required).all(|p| p.status == PermissionStatus::Granted)
 }
 
+/// The Accessibility permission, while it is missing: nobody else in a call gets a name without it.
+fn blind(app: &AppHandle) -> Option<Item> {
+    permissions(app).iter().find(|i| i.permission == Permission::Accessibility && i.status != PermissionStatus::Granted).map(item)
+}
+
 /// The phase the app should be in when nothing is happening.
 fn resting(app: &AppHandle, cfg: &config::Config) -> Phase {
     if !cfg.signed_in() {
@@ -377,23 +382,28 @@ struct Status {
     phase: Phase,
     pending: usize,
     muted: bool,
+    /// The Accessibility permission, while it is missing: nobody in the call gets a name without it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    blind: Option<Item>,
 }
 
 #[tauri::command]
 fn status(app: AppHandle, state: State<'_, Shared>) -> Status {
     let current = state.inner.lock().unwrap().phase.clone();
     let mut phase = current.unwrap_or_else(|| resting(&app, &config::load()));
-    // Idle again with a required permission gone (revoked in System Settings): back to the permissions step.
-    if matches!(phase, Phase::Idle) && !permissions_ready(&app) {
+    // Idle with a permission missing (revoked in System Settings, or set up before it was asked for): back to the
+    // permissions step. Only what the window shows: calls are still noticed.
+    let blind = blind(&app);
+    if matches!(phase, Phase::Idle) && (!permissions_ready(&app) || (blind.is_some() && !config::load().unnamed)) {
         phase = Phase::Permissions { items: vec![] };
     }
     match &mut phase {
-        Phase::Permissions { items } => *items = permissions(&app).iter().filter(|i| i.required).map(item).collect(),
+        Phase::Permissions { items } => *items = permissions(&app).iter().filter(|i| i.required || i.permission == Permission::Accessibility).map(item).collect(),
         Phase::Models { done, .. } => *done = state.model_bytes.load(Ordering::Relaxed),
         _ => {}
     }
     let pending = state.inner.lock().unwrap().pending;
-    Status { phase, pending, muted: state.muted.load(Ordering::Relaxed) }
+    Status { phase, pending, muted: state.muted.load(Ordering::Relaxed), blind }
 }
 
 #[derive(Serialize)]
@@ -628,15 +638,16 @@ fn open_permission(app: AppHandle, id: String) {
     }
 }
 
-/// "Continue" on the permissions step (the required ones granted); also how Settings reopens the step.
+/// "Continue" on the permissions step (the required ones granted), `unnamed` without Accessibility.
 #[tauri::command]
-fn finish_onboarding(app: AppHandle) -> Result<(), String> {
+fn finish_onboarding(app: AppHandle, unnamed: bool) -> Result<(), String> {
     *app.state::<Shared>().perms.lock().unwrap() = vec![];
     if !permissions_ready(&app) {
         return Err("the microphone and system audio permissions are needed to record".into());
     }
     let mut c = config::load();
     c.onboarded = true;
+    c.unnamed = unnamed;
     config::save(&c).map_err(|e| e.to_string())?;
     set_phase(&app, resting(&app, &c));
     Ok(())
@@ -863,6 +874,12 @@ fn on_event(app: &AppHandle, e: Event) {
             let mut perms = st.perms.lock().unwrap();
             if let Some(p) = perms.iter_mut().find(|p| p.permission == permission) {
                 p.status = status;
+            }
+            drop(perms);
+            // A menu-bar app has no window open to say it: whoever set it up before this was asked for sees it at the start.
+            let c = config::load();
+            if permission == Permission::Accessibility && status == PermissionStatus::NotRequested && c.onboarded && !c.unnamed {
+                show(app);
             }
         }
         Event::Error { kind, message } => eprintln!("engine {kind}: {message}"),

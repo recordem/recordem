@@ -147,9 +147,11 @@ async function settings() {
 const PERMS = {
   microphone: ["Microphone", "Your voice"],
   system_audio: ["System audio", "The other participants"],
-  accessibility: ["Accessibility", "The meeting's name and code, from its window"],
+  accessibility: ["Accessibility", "Who is in the call and who is speaking"],
   automation: ["Browser", "The meeting's link, from its tab"],
 };
+
+const appName = () => (document.documentElement.dataset.flavor === "dev" ? "Recordem Dev" : "Recordem");
 
 /** One row per permission: what it's for, and its state or the one action that moves it forward. */
 function permRows(items) {
@@ -160,10 +162,13 @@ function permRows(items) {
       : i.status === "denied" ? `<button class="btn ghost sm perm-btn" data-open="${i.id}">Open Settings</button>`
       : i.status === "unknown" ? `<span class="perm-state wait">Open a browser</span>`
       : `<button class="btn sm perm-btn" data-perm="${i.id}">Allow</button>`;
-    const hint = i.id === "accessibility" && i.status === "denied" ? " · if it's on there, turn it off and on" : "";
+    const hint = showPerms && i.id === "accessibility" && i.status === "denied" ? " · if it's on there, turn it off and on" : "";
     return `<div class="item"><div class="label"><b>${name}</b><span>${why}${hint}</span></div>${action}</div>`;
   }).join("");
 }
+
+/** Recordem can't see who is in the call: says so, with the way to allow it. */
+const blind = (s) => (s.blind ? `<div class="group-title">People won't be named</div><div class="group">${permRows([s.blind])}</div>` : "");
 
 /** Settings → Permissions: every permission, refreshed while open (they change in System Settings). */
 async function permissionsPage() {
@@ -176,7 +181,7 @@ async function permissionsPage() {
     <div class="group">${permRows(items.filter((i) => i.required))}</div>
     <div class="group-title">Recommended</div>
     <div class="group">${permRows(items.filter((i) => !i.required))}</div>
-    <p class="group-note">These link each recording to the right meeting. Without them, recordings are matched by time.</p>`;
+    <p class="group-note">Without Accessibility, nobody but you is named in the transcript. Without Browser, recordings are matched to meetings by time.</p>`;
   bindPerms();
 }
 
@@ -207,19 +212,23 @@ function render(s) {
         ${busy ? "" : `<button class="btn" data-cmd="download_models">Download</button>`}`;
     }
     case "permissions": {
-      const ready = s.items.every((i) => i.status === "granted");
+      const missing = s.items.filter((i) => i.status !== "granted");
+      const names = missing.length === 1 && missing[0].id === "accessibility";
       return `
-        <h2>Allow recording</h2>
-        <p class="muted">macOS asks for these once. Both are needed to record a call.</p>
+        <h2>${names ? "Who said what" : "Allow recording"}</h2>
+        <p class="muted">${names ? "To put names on the voices, Recordem has to see who is speaking in the call." : "Recordem needs these to hear a call and tell who said what."}</p>
         <div class="group">${permRows(s.items)}</div>
-        <p class="group-note">More, recommended, in Settings → Permissions.</p>
-        <button class="btn" id="perm-done" style="margin-top:14px" ${ready ? "" : "disabled"}>Continue</button>`;
+        ${names ? `<div class="notice" style="margin-top:12px">${missing[0].status === "denied"
+          ? `In the list in System Settings, turn on <b>${esc(appName())}</b>. Already on? Turn it off and on again.`
+          : `macOS calls this “control this computer”. Recordem only reads the call’s window.`}</div>` : ""}
+        <button class="btn" id="perm-done" style="margin-top:14px" ${missing.length ? "disabled" : ""}>Continue</button>
+        ${names ? `<button class="btn ghost" id="perm-skip" style="margin-top:8px">Continue without names</button>` : ""}`;
     }
     case "idle":
       return `
         <h2>Waiting for a call</h2>
         <p class="muted">When Meet, Zoom or Teams takes the microphone, I'll ask whether to record.</p>
-        <div class="row"><button class="btn ghost" data-cmd="lookup">Record now</button><button class="btn ghost" data-cmd="open_portal">Open Recordem</button></div>`;
+        <div class="row"><button class="btn ghost" data-cmd="lookup">Record now</button><button class="btn ghost" data-cmd="open_portal">Open Recordem</button></div>${blind(s)}`;
     case "detected": {
       const m = s.matches;
       if (selected === null && m?.length) selected = m[0].meeting_id;
@@ -243,7 +252,7 @@ function render(s) {
         <p class="muted">${esc(s.title ?? "Untitled meeting")}${s.app_name ? ` · ${esc(s.app_name)}` : ""}</p>
         <div class="timer" data-since="${esc(s.started_at)}">${clock(s.started_at)}</div>
         ${s.muted ? `<div class="notice">Microphone muted: your voice isn't being recorded or transcribed.</div>` : `<p class="small muted">Stops by itself when the call ends.</p>`}
-        <div class="row">${s.live ? `<button class="btn ghost" data-cmd="open_live">Open live</button>` : ""}<button class="btn ghost" data-cmd="toggle_mute">${s.muted ? "Unmute" : "Mute"}</button><button class="btn" data-cmd="stop">Stop</button></div>`;
+        <div class="row">${s.live ? `<button class="btn ghost" data-cmd="open_live">Open live</button>` : ""}<button class="btn ghost" data-cmd="toggle_mute">${s.muted ? "Unmute" : "Mute"}</button><button class="btn" data-cmd="stop">Stop</button></div>${blind(s)}`;
     case "processing":
       return `
         <h2>${s.step === "sending" ? "Sending" : "Transcribing"}</h2>
@@ -283,7 +292,9 @@ async function tick(force) {
   for (const r of $view.querySelectorAll("input[name=meeting]")) r.onchange = () => { selected = r.value; };
   bindPerms();
   const done = document.getElementById("perm-done");
-  if (done) done.onclick = () => run("finish_onboarding", {});
+  if (done) done.onclick = () => run("finish_onboarding", { unnamed: false });
+  const skip = document.getElementById("perm-skip");
+  if (skip) skip.onclick = () => run("finish_onboarding", { unnamed: true });
   const go = document.getElementById("go");
   if (go) go.onclick = () => {
     const pick = (s.matches ?? []).find((x) => x.meeting_id === selected);

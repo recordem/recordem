@@ -2,7 +2,7 @@
 // macOS asks in the name of the app the engine ships in). The host's onboarding asks for the required ones:
 //   microphone      your voice                                   required
 //   system_audio    the call's audio (Core Audio tap)            required
-//   accessibility   the meeting window's title (the call code)   recommended: links recordings to meetings by link
+//   accessibility   who is in the call, who speaks, its title      recommended: names on the voices
 //   automation      the call's URL from the browser tab          recommended: the full link, not just the code
 // (Notifications aren't listed: on macOS the notification plugin can't tell whether they're allowed.)
 use serde::Serialize;
