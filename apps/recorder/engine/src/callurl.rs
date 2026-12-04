@@ -5,13 +5,14 @@
 /// (url, tab title) of the first meeting tab in the browser `bundle_id`, if any.
 pub fn find(bundle_id: &str) -> Option<(String, String)> {
     let (url, title) = if bundle_id == "com.apple.Safari" { ("URL", "name") } else { ("URL", "title") };
+    // `character id 9`: inside `tell`, `tab` is the browser's own word for a tab, and comes out as "tab".
     let script = format!(
         r#"if application id "{bundle_id}" is running then
   tell application id "{bundle_id}"
     set out to ""
     repeat with w in windows
       repeat with t in tabs of w
-        set out to out & ({url} of t) & tab & ({title} of t) & linefeed
+        set out to out & ({url} of t) & (character id 9) & ({title} of t) & linefeed
       end repeat
     end repeat
     return out
