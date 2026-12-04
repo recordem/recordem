@@ -7,3 +7,8 @@
 apps/recorder
 !apps/recorder/crates/scrape/profiles
 apps/web/.cert
+.verify
+e2e
+tests
+.playwright-cli
+.qa

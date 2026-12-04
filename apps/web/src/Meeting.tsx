@@ -159,8 +159,11 @@ function RecordingView({ rec, onChange, details, onCloseDetails }: {
   const bottom = useRef<HTMLDivElement>(null);
   const live = !rec.ended_at || rec.transcript === "live";
 
-  const loadTranscript = useCallback(async () => {
-    await api.recordings.getTranscript(rec.id).then((t) => { setT(t); setMissing(false); },
+  // Lines that arrive while it is being read may not be in the answer: it is read again.
+  const arrived = useRef(0);
+  const loadTranscript = useCallback(async (): Promise<void> => {
+    const before = arrived.current;
+    await api.recordings.getTranscript(rec.id).then((t) => { if (arrived.current !== before) return loadTranscript(); setT(t); setMissing(false); },
       (e) => { if (e instanceof RecordemError && e.status === 404) setMissing(true); });
   }, [rec.id]);
   useEffect(() => { void loadTranscript(); }, [loadTranscript]);
@@ -185,6 +188,7 @@ function RecordingView({ rec, onChange, details, onCloseDetails }: {
       onEvent: (e) => {
         if (e.type === "transcript.live") {
           const { from, segments } = e.data as { from: number; segments: Segment[] };
+          arrived.current++;
           setT((cur) => ({ recording_id: rec.id, status: "live", language: cur?.language ?? null, model: cur?.model ?? null,
             segments: [...(cur?.segments ?? []).slice(0, from), ...segments], speakers: cur?.speakers ?? [] }));
           setMissing(false);
