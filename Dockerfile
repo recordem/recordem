@@ -7,6 +7,7 @@ FROM oven/bun:1.3.11 AS web
 WORKDIR /app
 ARG AUTH_URL=https://auth.recordem.dev
 ARG API_URL=https://api.recordem.dev
+ARG MCP_URL=https://mcp.recordem.dev
 COPY package.json bun.lock tsconfig.base.json ./
 COPY packages/contract/package.json packages/contract/
 COPY packages/db/package.json packages/db/
@@ -29,7 +30,7 @@ COPY apps/site apps/site
 ARG UMAMI_WEBSITE_ID=
 ARG UMAMI_SRC=https://analytics.rklosowski.com/umami
 RUN cd apps/site && UMAMI_WEBSITE_ID=$UMAMI_WEBSITE_ID UMAMI_SRC=$UMAMI_SRC bun run build
-RUN cd apps/web && AUTH_URL=$AUTH_URL API_URL=$API_URL VITE_API_BASE=$API_URL VITE_TOKEN_URL=$AUTH_URL/api/auth/oauth2/token bunx vite build
+RUN cd apps/web && AUTH_URL=$AUTH_URL API_URL=$API_URL MCP_URL=$MCP_URL VITE_API_BASE=$API_URL VITE_TOKEN_URL=$AUTH_URL/api/auth/oauth2/token bunx vite build
 
 FROM oven/bun:1.3.11
 WORKDIR /app

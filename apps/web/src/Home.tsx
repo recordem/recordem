@@ -60,6 +60,7 @@ export function Home() {
       <header className="top">
         <a className="brand" {...link("/")}><span className="dot" /> Recordem</a>
         <nav className="top-actions">
+          <a className="muted small" {...link("/agents")}>Agents</a>
           <a className="muted small" {...link("/settings")}>Settings</a>
           <button className="ghost small" onClick={signOut}>Sign out</button>
         </nav>
