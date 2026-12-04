@@ -153,7 +153,9 @@ button.icon:hover, button.icon[aria-expanded="true"] { background: var(--soft); 
 .copy code { flex: 1; min-width: 0; font-size: 13px; overflow-wrap: anywhere; }
 .copy button.small { flex: none; padding: 5px 10px; }
 .apps .copy { margin: 6px 0 12px; }
-@media (max-width: 760px) { .apps { grid-template-columns: minmax(0, 1fr); } }
+.apps .cli { grid-column: 1 / -1; }
+.cli ol { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 0 36px; }
+@media (max-width: 760px) { .apps, .cli ol { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 400px) { .top-actions { gap: 4px; white-space: nowrap; } }
 
 .settings { max-width: 760px; }

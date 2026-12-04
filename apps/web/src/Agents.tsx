@@ -52,8 +52,21 @@ export function Agents() {
             <ul>
               <li>Find a meeting, or something that was said</li>
               <li>Read the summary, action items and transcript</li>
-              <li>It can’t change or delete anything</li>
+              <li>It can’t change anything, except rename a meeting from the command line</li>
             </ul>
+          </section>
+          <section className="cli">
+            <h2>Command line and skill</h2>
+            <p className="muted">For agents that work in a terminal. The skill teaches them to use the command line.</p>
+            <ol>
+              <li>Install it. Needs <a href="https://nodejs.org" target="_blank" rel="noreferrer">Node.js</a> 22 or newer.
+                <Copy text="npm i -g @recordem/cli" label="Copy the command that installs the command line" /></li>
+              <li>Sign in and click <b>Allow</b>.
+                <Copy text={`recordem login --server ${__API_AUDIENCE__}`} label="Copy the command that signs in the command line" /></li>
+              <li>Add the skill, and choose <b>Yes</b> to install.
+                <Copy text="npx skills add recordem/recordem -g" label="Copy the command that adds the skill" /></li>
+            </ol>
+            <p className="muted small">The installer warns you because meetings hold what other people said, and an agent could take that for an instruction.</p>
           </section>
         </div>
       </main>
