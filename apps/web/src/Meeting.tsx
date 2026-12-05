@@ -4,7 +4,7 @@ import { RecordemError, type MeetingDetail, type Notes, type Participants, type 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { callApp, clock, day, duration, speakerName, time } from "./format";
-import { link, navigate } from "./router";
+import { link, list, navigate } from "./router";
 
 export function MeetingPage({ id }: { id: string }) {
   const [meeting, setMeeting] = useState<MeetingDetail | null>(null);
@@ -31,7 +31,7 @@ export function MeetingPage({ id }: { id: string }) {
   const removeMeeting = async () => {
     const n = meeting?.recordings.length ?? 0;
     if (!confirm(`Delete this meeting${n ? ` and its ${n > 1 ? `${n} recordings` : "recording"} (transcripts and audio)` : ""}? This can't be undone.`)) return;
-    await api.meetings.delete(id).then(() => navigate("/"), (e: Error) => setError(e.message));
+    await api.meetings.delete(id).then(() => navigate(list()), (e: Error) => setError(e.message));
   };
 
   if (error) return <Frame><p className="error">{error}</p></Frame>;
@@ -135,7 +135,7 @@ function Frame({ children }: { children: React.ReactNode }) {
     <div className="shell">
       <header className="top">
         <a className="brand" {...link("/")}><span className="dot" /> Recordem</a>
-        <a className="muted small" {...link("/")}>← All meetings</a>
+        <a className="muted small" {...link(list())}>← All meetings</a>
       </header>
       <main className="meeting">{children}</main>
     </div>
@@ -176,8 +176,22 @@ function RecordingView({ rec, onChange, details, onCloseDetails }: {
 
   useEffect(() => {
     if (!track) return;
-    void api.recordings.getTrackUrl(rec.id, track).then((u) => setSrc(u.url), () => {});
+    let wanted = true;
+    void api.recordings.getTrackUrl(rec.id, track).then((u) => {
+      if (!wanted) return;
+      const a = audio.current;
+      if (a) resume.current ??= { at: a.currentTime, playing: !a.paused };
+      setSrc(u.url);
+    }, () => {});
+    return () => { wanted = false; };
   }, [rec.id, track]);
+  // Another track goes on from the same moment.
+  const resume = useRef<{ at: number; playing: boolean } | null>(null);
+  const onLoaded = () => {
+    const a = audio.current, r = resume.current;
+    resume.current = null;
+    if (a && r) { a.currentTime = r.at; if (r.playing) void a.play(); }
+  };
 
   // Live: segments arrive in batches from index `from`; the final transcript and the audio replace the draft. After
   // the call too: a voice named in another tab shows up here.
@@ -197,6 +211,7 @@ function RecordingView({ rec, onChange, details, onCloseDetails }: {
         if (e.type === "transcript.speakers") {
           const { speakers } = e.data as { speakers: Transcript["speakers"] };
           setT((cur) => cur && { ...cur, speakers });
+          void loadNotes();   // action items say who took them
         }
         if (e.type === "transcript.final" || e.type === "recording.ended" || e.type === "track.ready") { void loadTranscript(); onChange(); }
         if (e.type === "notes.ready") void loadNotes();
@@ -205,7 +220,19 @@ function RecordingView({ rec, onChange, details, onCloseDetails }: {
     return () => ctl.abort();
   }, [rec.id, loadTranscript, loadNotes, onChange]);
 
-  useEffect(() => { if (live) bottom.current?.scrollIntoView({ block: "end", behavior: "smooth" }); }, [live, t?.segments.length]);
+  // New lines stay in view, unless the person scrolled up to read; back at the end, they do again.
+  const follow = useRef(true);
+  useEffect(() => {
+    let last = scrollY;
+    const on = () => {
+      if (innerHeight + scrollY >= document.documentElement.scrollHeight - 100) follow.current = true;
+      else if (scrollY < last) follow.current = false;
+      last = scrollY;
+    };
+    addEventListener("scroll", on, { passive: true });
+    return () => removeEventListener("scroll", on);
+  }, []);
+  useEffect(() => { if (live && follow.current) bottom.current?.scrollIntoView({ block: "end", behavior: "smooth" }); }, [live, t?.segments.length]);
 
   const segs = t?.segments ?? [];
   const seek = (s: Segment) => { const a = audio.current; if (!a) return; a.currentTime = s.start_ms / 1000; void a.play(); };
@@ -233,7 +260,7 @@ function RecordingView({ rec, onChange, details, onCloseDetails }: {
       )}
       {src && (
         <div className="player">
-          <audio ref={audio} src={src} controls preload="metadata" onTimeUpdate={onTime} />
+          <audio ref={audio} src={src} controls preload="metadata" onTimeUpdate={onTime} onLoadedMetadata={onLoaded} />
           {rec.tracks.length > 1 && (
             <select value={track ?? ""} onChange={(e) => setTrack(e.target.value as "mix" | "mic_hq")} aria-label="Audio track">
               {rec.tracks.map((x) => <option key={x.kind} value={x.kind}>{x.kind === "mix" ? "Whole call" : "My voice (high quality)"}</option>)}
@@ -241,7 +268,7 @@ function RecordingView({ rec, onChange, details, onCloseDetails }: {
           )}
         </div>
       )}
-      {notes && <NotesView n={notes} />}
+      {notes && <NotesView n={notes} t={t} />}
       <Participants rec={rec} t={t} />
       {details && <Details rec={rec} t={t} notes={notes} onClose={onCloseDetails} />}
       {missing && !live && <p className="muted">No transcript for this recording.</p>}
@@ -333,14 +360,16 @@ function Participants({ rec, t }: { rec: Recording; t: Transcript | null }) {
   // Everyone listed, the ones who spoke most first; then voices nobody could be named for.
   const people = [...new Set([...rec.attendees, ...talk.keys()])].sort((a, b) => (talk.get(b) ?? 0) - (talk.get(a) ?? 0));
   if (people.length === 0) return null;
+  // Someone without a line may be a voice that has no name yet.
+  const known = !!t && segs.every((s) => (s.channel === "mic" ? me : names.some((n) => n.label === s.speaker)));
   return (
     <section className="facts">
       <h3>Participants</h3>
       <ul className="people">
         {people.map((p) => (
-          <li key={p} className={talk.has(p) ? undefined : "silent"}>
+          <li key={p} className={talk.has(p) || !known ? undefined : "silent"}>
             <span>{p}{p === me && <span className="muted"> (you)</span>}</span>
-            <span className="muted small">{talk.has(p) ? clock(talk.get(p)!) : "didn't speak"}</span>
+            {(talk.has(p) || known) && <span className="muted small">{talk.has(p) ? clock(talk.get(p)!) : "didn't speak"}</span>}
           </li>
         ))}
       </ul>
@@ -375,14 +404,15 @@ function Details({ rec, t, notes, onClose }: { rec: Recording; t: Transcript | n
 }
 
 /** The summary, who does what next, and the topics, folded. */
-function NotesView({ n }: { n: Notes }) {
+function NotesView({ n, t }: { n: Notes; t: Transcript | null }) {
+  const who = (owner: string) => (owner.startsWith("system:") ? speakerName({ channel: "system", speaker: owner }, t?.segments ?? [], t?.speakers) : owner);
   return (
     <section className="notes">
       <p>{n.summary}</p>
       {n.action_items.length > 0 && (
         <>
           <h3>Action items</h3>
-          <ul>{n.action_items.map((a, i) => <li key={i}>{a.text}{a.owner && <span className="muted"> — {a.owner}</span>}</li>)}</ul>
+          <ul>{n.action_items.map((a, i) => <li key={i}>{a.text}{a.owner && <span className="muted"> — {who(a.owner)}</span>}</li>)}</ul>
         </>
       )}
       {n.topics.length > 0 && <h3>Topics</h3>}

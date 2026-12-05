@@ -1,6 +1,6 @@
 // How an agent (Claude, ChatGPT…) reads the same meetings: the MCP server's address, and where it goes in each app.
 import { useState } from "react";
-import { link } from "./router";
+import { link, list } from "./router";
 
 const MCP = `${__MCP_URL__}/mcp`;
 
@@ -9,7 +9,7 @@ export function Agents() {
     <div className="shell">
       <header className="top">
         <a className="brand" {...link("/")}><span className="dot" /> Recordem</a>
-        <a className="muted small" {...link("/")}>← All meetings</a>
+        <a className="muted small" {...link(list())}>← All meetings</a>
       </header>
       <main className="settings agents">
         <h1>Agents</h1>

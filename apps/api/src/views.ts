@@ -1,12 +1,12 @@
 // Rows → the contract's shapes.
-import type { meetings, notes, recordings, tracks, transcripts } from "@recordem/db";
+import type { meetings, notes, recordings, SpeakerName, tracks, transcripts } from "@recordem/db";
 
 type Row<T extends { $inferSelect: unknown }> = T["$inferSelect"];
 const iso = (d: Date | null) => d?.toISOString() ?? null;
 
-export const meetingView = (m: Row<typeof meetings>) => ({
+export const meetingView = (m: Row<typeof meetings>, live: Set<string>) => ({
   id: m.id, title: m.title, call_key: m.callKey, starts_at: m.startsAt.toISOString(),
-  ends_at: iso(m.endsAt), created_at: m.createdAt.toISOString(),
+  ends_at: iso(m.endsAt), live: live.has(m.id), created_at: m.createdAt.toISOString(),
 });
 
 export const trackView = (t: Row<typeof tracks>) => ({ kind: t.kind, content_type: t.contentType, bytes: t.bytes });
@@ -29,7 +29,8 @@ export const transcriptView = (t: Row<typeof transcripts>) => ({
   speakers: t.speakers,
 });
 
-export const notesView = (n: Row<typeof notes>) => ({
-  recording_id: n.recordingId, summary: n.summary, action_items: n.actionItems, topics: n.topics,
+/** Notes are written before every voice has a name: an owner kept as a label ("system:1") is read with today's names. */
+export const notesView = (n: Row<typeof notes>, speakers: SpeakerName[]) => ({
+  recording_id: n.recordingId, summary: n.summary, action_items: n.actionItems.map((a) => ({ ...a, owner: speakers.find((s) => s.label === a.owner)?.name ?? a.owner })), topics: n.topics,
   language: n.language, model: n.model, created_at: n.createdAt.toISOString(),
 });

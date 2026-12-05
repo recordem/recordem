@@ -6,7 +6,7 @@ import { RecordemError, type components } from "@recordem/sdk";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { signIn } from "./auth";
-import { link } from "./router";
+import { link, list } from "./router";
 
 type ApiKey = components["schemas"]["ApiKey"];
 type Scope = ApiKey["scopes"][number];
@@ -55,7 +55,7 @@ export function Settings() {
     <div className="shell">
       <header className="top">
         <a className="brand" {...link("/")}><span className="dot" /> Recordem</a>
-        <a className="muted small" {...link("/")}>← All meetings</a>
+        <a className="muted small" {...link(list())}>← All meetings</a>
       </header>
       <main className="settings">
         <h1>Settings</h1>
@@ -137,7 +137,10 @@ function MakeDialog({ noun, make, onClose }: { noun: string; make: Make; onClose
     setError(null); setBusy(true);
     try { setMade(await make(name.trim(), scopes)); } catch (e) { setError((e as Error).message); } finally { setBusy(false); }
   };
-  const copy = (k: string, v: string) => { void navigator.clipboard?.writeText(v); setCopied(k); };
+  const copy = async (k: string, v: string) => {
+    try { await navigator.clipboard.writeText(v); setCopied(k); setError(null); }
+    catch { setCopied(null); setError("Your browser didn't copy it. Select it and copy it yourself."); }
+  };
   return (
     <dialog ref={box} className="details make" onClose={onClose}>
       {made ? (
@@ -148,6 +151,7 @@ function MakeDialog({ noun, make, onClose }: { noun: string; make: Make; onClose
             {made.map(([k, v]) => <div key={k}><span className="muted small">{k}</span><code>{v}</code>
               <button className="ghost small" onClick={() => copy(k, v)}>{copied === k ? "Copied" : "Copy"}</button></div>)}
           </div>
+          {error && <p className="error small">{error}</p>}
           <div className="actions"><button onClick={() => box.current?.close()}>Done</button></div>
         </>
       ) : (

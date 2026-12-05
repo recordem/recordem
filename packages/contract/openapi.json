@@ -851,6 +851,7 @@
                 "recording.failed",
                 "recording.stop_requested",
                 "recording.deleted",
+                "meeting.updated",
                 "meeting.deleted",
                 "transcript.live",
                 "transcript.final",
@@ -905,6 +906,7 @@
                 "recording.failed",
                 "recording.stop_requested",
                 "recording.deleted",
+                "meeting.updated",
                 "meeting.deleted",
                 "transcript.live",
                 "transcript.final",
@@ -1013,6 +1015,10 @@
             ],
             "format": "date-time"
           },
+          "live": {
+            "type": "boolean",
+            "description": "It is being recorded now"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
@@ -1024,6 +1030,7 @@
           "call_key",
           "starts_at",
           "ends_at",
+          "live",
           "created_at"
         ]
       },
@@ -1086,7 +1093,7 @@
               "string",
               "null"
             ],
-            "description": "Who took it, as named in the transcript; null when nobody did"
+            "description": "Who took it: a name, or the label of a voice without one (system:1); null when nobody did"
           }
         },
         "required": [
@@ -1542,6 +1549,7 @@
               "recording.failed",
               "recording.stop_requested",
               "recording.deleted",
+              "meeting.updated",
               "meeting.deleted",
               "transcript.live",
               "transcript.final",
@@ -1565,7 +1573,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "null for meeting.deleted"
+            "description": "null for meeting.updated and meeting.deleted"
           },
           "data": {
             "type": "object",
