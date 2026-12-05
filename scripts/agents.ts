@@ -44,14 +44,15 @@ function browser() {
   return { authorize };
 }
 
-/** A token for `resource` with `scope`, through a client of the test's own. */
-async function token(b: ReturnType<typeof browser>, email: string, scope: string, resource: string) {
+/** A token for `resource` with `scope`, through a client of the test's own. Without `scope`, one that names none (as
+ * some agents do). */
+async function token(b: ReturnType<typeof browser>, email: string, scope: string | undefined, resource: string) {
   const reg = await (await fetch(`${AUTH}/api/auth/oauth2/register`, { method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ client_name: "agents test", redirect_uris: [REDIRECT], application_type: "native", token_endpoint_auth_method: "none", grant_types: ["authorization_code"] }) })).json() as { client_id: string };
   const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
   const challenge = b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
   const back = await b.authorize(`${AUTH}/api/auth/oauth2/authorize?${new URLSearchParams({ response_type: "code", client_id: reg.client_id, redirect_uri: REDIRECT,
-    state: "s", scope, code_challenge: challenge, code_challenge_method: "S256", resource })}`, email);
+    state: "s", ...(scope ? { scope } : {}), code_challenge: challenge, code_challenge_method: "S256", resource })}`, email);
   const t = await (await fetch(`${AUTH}/api/auth/oauth2/token`, form({ grant_type: "authorization_code", code: back.searchParams.get("code") ?? "", redirect_uri: REDIRECT,
     client_id: reg.client_id, code_verifier: verifier, resource }))).json() as { access_token: string };
   return t.access_token;
@@ -169,6 +170,21 @@ out = await tool("get_notes", { recording_id: liveId });
 step("mcp: get_notes says why there are none", out.includes("still recording"), out);
 x = await rpc("tools/list", {}, write);
 step("mcp: a token for the API alone is refused", x.status === 401, x.status);
+
+// 6. an agent that doesn't choose scopes (Codex and Cursor ask for every one the identity provider advertises) gets what
+// reading meetings needs, never writing or managing the workspace's keys; one that asks for more by name still can
+const advertised = (await (await fetch(`${AUTH}/.well-known/oauth-authorization-server/api/auth`)).json() as { scopes_supported: string[] }).scopes_supported;
+step("auth metadata advertises the reading scopes only", ["meetings:read", "transcripts:read", "offline_access"].every((s) => advertised.includes(s))
+  && !["credentials:manage", "meetings:write", "webhooks:manage"].some((s) => advertised.includes(s)), advertised);
+const scopesOf = async (t: string) => ((await (await fetch(`${API}/v1/me`, { headers: { authorization: `Bearer ${t}` } })).json()) as { scopes?: string[] }).scopes ?? [];
+const asked = await scopesOf(await token(ana, email, advertised.join(" "), meta.resource));
+step("an agent asking for every advertised scope: reading, no keys", asked.includes("meetings:read") && asked.includes("transcripts:read") && !asked.includes("credentials:manage") && !asked.includes("meetings:write"), asked);
+const lazy = await token(ana, email, undefined, meta.resource);
+const lazyScopes = await scopesOf(lazy);
+step("an agent naming no scopes gets the reading ones", lazyScopes.includes("meetings:read") && lazyScopes.includes("transcripts:read") && !lazyScopes.includes("credentials:manage") && !lazyScopes.includes("meetings:write"), lazyScopes);
+step("…and its token works on the MCP server", (await rpc("tools/list", {}, lazy)).status === 200);
+const named = await scopesOf(await token(ana, email, "openid meetings:read credentials:manage", API));
+step("a client that names credentials:manage can still ask for it", named.includes("credentials:manage"), named);
 
 // cleanup
 await call("DELETE", `/v1/meetings/${rec.meeting_id}`);

@@ -11,6 +11,11 @@ export const SCOPES = {
 } as const;
 export type Scope = keyof typeof SCOPES;
 
+/** What an agent needs to read meetings: all the identity provider advertises, and what a sign-in naming no scope gets.
+ * The others (writing, credentials…) are still granted to a client that names them. apps/mcp's protected resource
+ * metadata lists the same. */
+export const AGENT_SCOPES = ["meetings:read", "transcripts:read", "audio:read"] as const satisfies readonly Scope[];
+
 /** Claim names Recordem adds to access tokens. */
 export const CLAIMS = { workspace: "workspace", recording: "recording", machine: "machine" } as const;
 
