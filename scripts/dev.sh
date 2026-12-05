@@ -12,7 +12,7 @@
 #   scripts/dev.sh attach                 enters the session
 #
 # No service means all of them. Services: auth api worker web mcp.
-# `up` first starts Postgres and Redis from compose.yaml (ports 39420 and 39421) when .env points
+# `up` first starts Postgres and Redis from compose.yaml (ports 39420 and 39421) when the .env files point
 # at localhost, and applies the migrations; `status` shows both.
 set -euo pipefail
 
@@ -42,7 +42,7 @@ window() { echo "$SESSION:$1"; }
 has_session() { tmux has-session -t "$SESSION" 2>/dev/null; }
 has_window() { has_session && tmux list-windows -t "$SESSION" -F '#W' | grep -qx "$1"; }
 
-# Through direnv, so .env and the secrets load as in an interactive shell.
+# Through direnv, so the environment is the same as in an interactive shell.
 # The process runs with its log in a file; when it exits, the window stays open in a shell.
 line() { echo "$(command_of "$1") 2>&1 | tee $LOGS/$1.log; echo; echo '■ $1 exited — scripts/dev.sh start $1'; exec \$SHELL"; }
 
@@ -75,7 +75,9 @@ running() { # the window exists and its shell has children (stopped = just the w
 
 # Local database and queue: without them auth and api fail at the first query.
 infra() {
-  if grep -qE '^(DATABASE_URL|REDIS_URL)=.*(localhost|127\.0\.0\.1)' "$ROOT/.env" 2>/dev/null; then
+  # the value that wins: .env.development, then .env, then .env.local
+  if cat "$ROOT/.env.development" "$ROOT/.env" "$ROOT/.env.local" 2>/dev/null | grep -E '^(DATABASE_URL|REDIS_URL)=' |
+    awk -F= '{ v[$1] = $0 } END { for (k in v) print v[k] }' | grep -qE '(localhost|127\.0\.0\.1)'; then
     docker compose -f "$ROOT/compose.yaml" up -d --wait postgres redis >/dev/null && echo "▶ postgres and redis (compose)"
   fi
   (cd "$ROOT" && bun run db:migrate >/dev/null 2>&1) && echo "▶ migrations" || echo "✕ migrations failed: bun run db:migrate"

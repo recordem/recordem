@@ -54,7 +54,7 @@ recordem search "pricing decision"
 recordem notes 4f1c2e9a-…`;
 
 export const SELF_HOST = `git clone https://github.com/recordem/recordem
-cd recordem && cp .env.example .env
+cd recordem
 docker compose up -d && bun install
 bun run db:migrate && bun run dev`;
 

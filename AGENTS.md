@@ -38,7 +38,7 @@ compose.yaml        Postgres and Redis for dev and self-hosting
 ## Dev
 
 ```bash
-cp .env.example .env && docker compose up -d && bun install
+docker compose up -d && bun install     # defaults in .env.development; yours in .env.local
 bun run db:migrate && bun run dev        # auth :39410, api :39411, mcp :39414
 bun run smoke                            # OAuth sign-up → token → record a call → read it back → isolation
 bun run smoke:agents                     # search, the CLI's sign-in and commands, the MCP server's OAuth and tools
