@@ -1,0 +1,10 @@
+{
+  "app": "meet-chrome",
+  "silent": "bruno-speaking-3",
+  "lines": [
+    { "who": "Ana Souza", "voice": "Samantha", "snapshot": "ana-speaking-3", "text": "Good morning everyone. Today we need to decide when the new version goes out to our customers." },
+    { "who": "Carla Dias", "voice": "Daniel", "snapshot": "carla-speaking-3", "text": "The tests finished yesterday evening. I think we can publish it on Thursday after lunch." },
+    { "who": "Ana Souza", "voice": "Samantha", "snapshot": "ana-speaking-3", "text": "Thursday works for me. I will write the announcement and send it to the support team." },
+    { "who": "Carla Dias", "voice": "Daniel", "snapshot": "carla-speaking-3", "text": "Great. I will prepare the numbers before the next meeting. Thank you and have a nice day." }
+  ]
+}

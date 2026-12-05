@@ -53,6 +53,12 @@ engines on the same audio, the way the recorder runs them:
 Whisper 74 s, Parakeet v3 5.6 s; 88% of the words agree, with different mistakes (Whisper cleans up and sometimes
 paraphrases, Parakeet is verbatim and slips into English).
 
+**A call with no one in it** (`lab/`): on a throwaway Mac (a virtual machine with System Integrity Protection off, "Recordem Dev" installed
+by `scripts/dev-build.sh`), `scripts/lab.sh` opens a Google Meet in Chrome rebuilt from a saved snapshot of the real one, macOS voices
+speak in turns, and the engine has to notice the call, hear it and name who spoke. Run it after a change in the engine or the reader
+profiles. When Meet changes, a new snapshot in `crates/scrape/fixtures` is the new lab. Nobody may be connected through Screen
+Sharing: macOS then stops drawing windows, and the reader sees an old screen.
+
 **Evaluating a change without a call** (`engine/src/eval.rs`): calls go through the live draft, the diarization and
 the pass after the call, and come out with times, voices found, repeated lines, and against a reference DER (who
 spoke when) and WER (what was said). A fixture is a folder laid out like a recording (`mic.wav`, `system.wav`, plus

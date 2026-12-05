@@ -1,0 +1,63 @@
+<!doctype html>
+<!-- A call app's window, rebuilt from a saved snapshot of the real one (crates/scrape/fixtures): what the recorder reads is the
+     same tree, classes included. Who speaks is another snapshot, shown while their voice plays. -->
+<meta charset="utf-8">
+<style>body { margin: 0; background: #202124; color: #fff; font: 12px sans-serif } #call * { position: fixed; box-sizing: border-box; background: none; border: 0; color: inherit; overflow: hidden; margin: 0 } #call div { outline: 1px solid #ffffff10 }</style>
+<div id="call"></div>
+<script type="module">
+const TAG = { AXButton: "button", AXPopUpButton: "button", AXCheckBox: "button", AXHeading: "h1", AXStaticText: "span" };
+const ROLE = { AXLandmarkMain: "main", AXLandmarkRegion: "region", AXLandmarkNavigation: "navigation", AXApplicationDialog: "dialog" };
+const call = document.getElementById("call");
+function build(n, at) {
+  const el = document.createElement(TAG[n.role] ?? "div");
+  if (el.tagName === "DIV") el.setAttribute("role", ROLE[n.subrole] ?? (n.role === "AXList" ? "list" : "group"));
+  if (n.role === "AXPopUpButton") el.setAttribute("aria-haspopup", "menu");
+  if (n.dom_id) el.id = n.dom_id;
+  el.className = (n.dom_classes ?? []).join(" ");
+  const label = n.description ?? (n.role === "AXStaticText" ? null : n.title);
+  if (label) el.setAttribute("aria-label", label);
+  if (n.role === "AXStaticText") el.textContent = n.value ?? "";
+  if (n.frame) Object.assign(el.style, { left: `${n.frame.x - at.x}px`, top: `${n.frame.y - at.y}px`, width: `${n.frame.w}px`, height: `${n.frame.h}px` });
+  for (const c of n.children ?? []) el.append(build(c, at));
+  return el;
+}
+const find = (n, role) => (n.role === role ? n : (n.children ?? []).map((c) => find(c, role)).find(Boolean));
+/** Changes what is on the page into `next`, touching only what differs, as the real app does. */
+function morph(old, next) {
+  const a = [...old.childNodes], b = [...next.childNodes];
+  b.forEach((n, i) => {
+    const o = a[i];
+    if (!o) return old.append(n);
+    if (o.nodeName !== n.nodeName) return o.replaceWith(n);
+    if (n.nodeType === Node.TEXT_NODE) { if (o.data !== n.data) o.data = n.data; return; }
+    for (const { name } of [...o.attributes]) if (!n.hasAttribute(name)) o.removeAttribute(name);
+    for (const { name, value } of n.attributes) if (o.getAttribute(name) !== value) o.setAttribute(name, value);
+    morph(o, n);
+  });
+  a.slice(b.length).forEach((o) => o.remove());
+}
+async function show(name) {
+  const web = find(await (await fetch(`/snapshot/${name}`)).json(), "AXWebArea");
+  document.title = web.title;
+  const next = document.createElement("div");
+  next.append(...web.children.map((c) => build(c, web.frame ?? { x: 0, y: 0 })));
+  morph(call, next);
+}
+
+// Once the page has loaded: until then, Chrome holds back what it tells the recorder about changes.
+addEventListener("load", () => setTimeout(async () => {
+const { silent, lines } = await (await fetch("/scenario")).json();
+await show(silent);
+const mic = await navigator.mediaDevices.getUserMedia({ audio: true });   // what makes it a call to the recorder
+await fetch("/joined", { method: "POST" });
+for (const [i, l] of lines.entries()) {
+  await show(l.snapshot);
+  const a = new Audio(`/voice/${i}`);
+  await new Promise((done, fail) => { a.onended = done; a.onerror = fail; a.play().catch(fail); });
+  await show(silent);
+  await new Promise((r) => setTimeout(r, 1200));
+}
+for (const t of mic.getTracks()) t.stop();   // they hang up
+await fetch("/left", { method: "POST" });
+}));
+</script>
