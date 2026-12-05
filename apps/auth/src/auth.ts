@@ -1,7 +1,7 @@
 // The identity provider: users, sessions, workspaces (better-auth organizations) and the OAuth 2.1 server that
 // issues the JWT access tokens the API verifies against /api/auth/jwks.
 import { oauthProvider } from "@better-auth/oauth-provider";
-import { CLAIMS, SCOPES } from "@recordem/contract";
+import { AGENT_SCOPES, CLAIMS, SCOPES } from "@recordem/contract";
 import { betterAuth } from "better-auth";
 import { APIError, createAuthMiddleware } from "better-auth/api";
 import { jwt, organization } from "better-auth/plugins";
@@ -20,6 +20,13 @@ export const ISSUER = (() => {
   if (!["localhost", "127.0.0.1", "[::1]"].includes(u.hostname)) u.protocol = "https:";
   return u.toString();
 })();
+
+const IDENTITY_SCOPES = ["openid", "profile", "email", "offline_access"];
+/** Every scope a client may ask for, and the ones an agent gets when it doesn't choose: MCP clients (Codex, Cursor…) ask
+ * for every advertised one, or name none, so only what reading meetings needs is advertised and is the default. A client
+ * that names more (the portal, the CLI) still gets it, with the person's consent. */
+const ALL_SCOPES = [...IDENTITY_SCOPES, ...Object.keys(SCOPES)];
+const AGENT_DEFAULT = [...IDENTITY_SCOPES, ...AGENT_SCOPES];
 
 export const pool = new Pool({ connectionString: env("AUTH_DATABASE_URL") });
 
@@ -55,6 +62,11 @@ export const auth = betterAuth({
     // A client that registers without an application_type counts as "web", which may only return to https. MCP clients
     // on the person's computer return to http://127.0.0.1 and often don't say what they are: they are native apps.
     before: createAuthMiddleware(async (ctx) => {
+      // A request that names no scope would get every scope its client registered with, and a self-registered client
+      // registers with all of them: it gets the agent's instead.
+      if (ctx.path === "/oauth2/authorize" && !ctx.query?.scope && !ctx.query?.request_uri) {
+        return { context: { query: { ...ctx.query, scope: AGENT_DEFAULT.join(" ") } } };
+      }
       if (ctx.path !== "/oauth2/register" || ctx.body?.application_type) return;
       const uris: unknown = ctx.body?.redirect_uris;
       if (!Array.isArray(uris) || !uris.some((u) => /^http:/i.test(String(u)))) return;
@@ -88,7 +100,8 @@ export const auth = betterAuth({
     oauthProvider({
       loginPage: "/sign-in",
       consentPage: "/consent",
-      scopes: ["openid", "profile", "email", "offline_access", ...Object.keys(SCOPES)],
+      scopes: ALL_SCOPES,
+      advertisedMetadata: { scopes_supported: AGENT_DEFAULT },
       resources: [API_URL, ...(MCP_RESOURCE ? [MCP_RESOURCE] : [])],
       // The API is the one resource; scopes and the user's consent decide what a client gets, not a per-client link.
       enforcePerClientResources: false,
