@@ -16,10 +16,12 @@ test("the Agents page: each Copy button copies what is next to it, also on a pho
   expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
 });
 
-// What the official MCP SDK's client sends when it isn't told otherwise: no application_type.
-test("an MCP client on this computer can register itself", async ({ request }) => {
-  const res = await request.post("http://localhost:39410/api/auth/oauth2/register", {
-    data: { client_name: "An MCP client", redirect_uris: ["http://127.0.0.1:39499/callback"], token_endpoint_auth_method: "none", grant_types: ["authorization_code", "refresh_token"], response_types: ["code"] },
+// What the official MCP SDK's client sends when it isn't told otherwise: no application_type. Cursor returns to localhost.
+for (const redirect of ["http://127.0.0.1:39499/callback", "http://localhost:8787/callback"]) {
+  test(`an MCP client on this computer can register itself, returning to ${redirect}`, async ({ request }) => {
+    const res = await request.post("http://localhost:39410/api/auth/oauth2/register", {
+      data: { client_name: "An MCP client", redirect_uris: [redirect], token_endpoint_auth_method: "none", grant_types: ["authorization_code", "refresh_token"], response_types: ["code"] },
+    });
+    expect(res.status(), await res.text()).toBe(201);
   });
-  expect(res.status(), await res.text()).toBe(201);
-});
+}
