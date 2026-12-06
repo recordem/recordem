@@ -103,3 +103,19 @@ services:
     image: alpine/socat
     network_mode: service:postgres
     command: tcp-listen:9223,fork,reuseaddr tcp-connect:127.0.0.1:9222
+
+# What the `verify` tool needs to know (it ignores everything above; Docker ignores this block).
+x-verify:
+  name: recordem
+  network: postgres
+  build: [migrate]                  # the app's image (every service runs it); suites' own images are added
+  start: [auth, api, mcp, worker, web]
+  open: http://localhost:39412
+  logs: [auth, api, mcp, worker, web, migrate]
+  suites:
+    smoke: { service: smoke }       # the API, agents and SDK smokes
+    e2e: { service: e2e, command: [npx, playwright, test], results: /e2e/results, args: true }
+    critical: { extends: e2e, add-args: [--grep, "@critical"] }   # what a deploy waits for
+  default: [smoke, e2e]
+  devices:
+    mac: { script: apps/recorder/scripts/lab.sh }
