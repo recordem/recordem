@@ -6,6 +6,11 @@ name: Recorder release
 # (notarization), TAURI_SIGNING_PRIVATE_KEY + _PASSWORD (in-app updates: the update package is signed with it, and
 # the app checks that signature against tauri.conf.json's public key). The release is marked latest, so
 # releases/latest/download/latest.json is always the recorder's (Desktop SDK releases are never marked latest).
+# Installed apps update as soon as that latest.json is published, so when the same push also changed the server the
+# app talks to (apps/api, apps/auth, packages/contract, packages/db, the reader profiles), publishing waits for
+# deploy.yml of this commit to succeed and for https://api.recordem.dev/healthz to report this commit (or a later one
+# that contains it), 20 minutes at most. If that doesn't happen the release is left as a draft, latest.json included,
+# and the run fails saying why: publish it by hand (gh release edit v<version> --draft=false --latest) once the API is live.
 on:
   workflow_dispatch:
   push:
@@ -18,6 +23,7 @@ concurrency:
 
 permissions:
   contents: write
+  actions: read   # the publish job reads deploy.yml's runs
 
 jobs:
   check:
@@ -82,13 +88,107 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: apps/recorder/scripts/release.sh
 
-      - name: Publish the release
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: recorder-${{ needs.check.outputs.version }}
+          path: |
+            apps/recorder/target/release/dist/*.dmg
+            apps/recorder/target/release/dist/Recordem.app.tar.gz
+            apps/recorder/target/release/dist/Recordem.app.tar.gz.sig
+            apps/recorder/target/release/dist/notary.log
+          if-no-files-found: ignore
+
+      - name: Remove the signing keychain
+        if: always()
+        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+
+  # Publishing is what installed apps see; it runs here (Linux) so waiting for the API costs no macOS minutes.
+  publish:
+    needs: [check, release]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERSION: ${{ needs.check.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - uses: actions/download-artifact@v4
+        with:
+          name: recorder-${{ needs.check.outputs.version }}
+          path: dist
+
+      # What the app may need from the server this push changed (deploy.yml deploys all of these, so it runs for them).
+      - name: Did this push change the API?
+        id: api
         env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ needs.check.outputs.version }}
+          BEFORE: ${{ github.event.before }}
         run: |
           set -euo pipefail
-          D=apps/recorder/target/release/dist
+          before="$BEFORE"
+          if [ -z "$before" ] || [ "$before" = 0000000000000000000000000000000000000000 ] || ! git cat-file -e "$before^{commit}" 2>/dev/null; then
+            before=$(git rev-parse "$GITHUB_SHA~1")
+          fi
+          changed=$(git diff --name-only "$before" "$GITHUB_SHA" -- apps/api apps/auth packages/contract packages/db \
+            apps/recorder/crates/scrape/profiles)
+          if [ -n "$changed" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"; echo "the API changed ($before..$GITHUB_SHA):"; echo "$changed"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"; echo "the API didn't change ($before..$GITHUB_SHA)"
+          fi
+
+      # Never fails by itself: says ready=true|false, and the next step leaves the release as a draft when false.
+      - name: Wait for the API of this commit
+        id: wait
+        if: steps.api.outputs.changed == 'true'
+        run: |
+          set -uo pipefail
+          want="${GITHUB_SHA::8}"   # deploy.yml's image TAG, which the api reports as `version`
+          runs="$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/actions/workflows/deploy.yml/runs?head_sha=$GITHUB_SHA"
+          health=https://api.recordem.dev/healthz
+          deadline=$(( $(date +%s) + 20*60 ))
+          notready() {
+            { echo "### Recorder v$VERSION not published (left as a draft)"; echo "$1"; echo
+              echo "Installed apps would call an API that isn't live. Once \`$health\` reports \`$want\` (or later):"
+              echo "\`gh release edit v$VERSION --draft=false --latest\`"; } >> "$GITHUB_STEP_SUMMARY"
+            echo "ready=false" >> "$GITHUB_OUTPUT"; exit 0
+          }
+          # 1. deploy.yml of this commit. Cancelled counts as done: a newer push's deploy, which contains this commit,
+          #    replaced it in the queue (concurrency group "deploy"); step 2 is what decides.
+          state=""
+          while [ "$(date +%s)" -lt "$deadline" ]; do
+            state=$(curl -fsS -H "Authorization: Bearer $GH_TOKEN" -H "Accept: application/vnd.github+json" "$runs" \
+              | jq -r '.workflow_runs[0] | if . then "\(.status):\(.conclusion)" else "none" end' || echo "error")
+            echo "deploy.yml of $want: $state"
+            case "$state" in
+              completed:success | completed:cancelled) break ;;
+              completed:*) notready "deploy.yml of this commit ended \`$state\`." ;;
+            esac
+            sleep 20
+          done
+          case "$state" in completed:success | completed:cancelled) ;; *) notready "deploy.yml of this commit didn't finish in 20 minutes (last: \`$state\`)." ;; esac
+          # 2. production runs this commit (ArgoCD synced), or a later one that contains it.
+          got=""
+          while [ "$(date +%s)" -lt "$deadline" ]; do
+            got=$(curl -fsS --max-time 10 "$health" | jq -r '.version // empty' 2>/dev/null || true)
+            echo "$health is at ${got:-?} (want $want)"
+            if [ "$got" = "$want" ]; then echo "ready=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+            if [ -n "$got" ] && [ "$got" != dev ] \
+              && [ "$(gh api "repos/$GITHUB_REPOSITORY/compare/$GITHUB_SHA...$got" --jq .status 2>/dev/null)" = ahead ]; then
+              echo "production runs $got, which contains $want"; echo "ready=true" >> "$GITHUB_OUTPUT"; exit 0
+            fi
+            sleep 20
+          done
+          notready "Production (\`$health\`) didn't reach \`$want\` in 20 minutes (last: \`${got:-no answer}\`). ArgoCD?"
+
+      - name: Publish the release
+        env:
+          READY: ${{ steps.api.outputs.changed != 'true' || steps.wait.outputs.ready == 'true' }}
+        run: |
+          set -euo pipefail
+          D=dist
           # What the app asks for: the newest version, and where its signed package is.
           jq -n --arg v "$VERSION" --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
             --arg notes "https://github.com/$GITHUB_REPOSITORY/releases/tag/v$VERSION" \
@@ -96,18 +196,11 @@ jobs:
             --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/Recordem.app.tar.gz" \
             '{version: $v, notes: $notes, pub_date: $date, platforms: {"darwin-aarch64": {signature: $sig, url: $url}}}' > "$D/latest.json"
           cat "$D/latest.json"
-          gh release create "v$VERSION" "$D/Recordem-$VERSION.dmg" "$D/Recordem.app.tar.gz" "$D/Recordem.app.tar.gz.sig" "$D/latest.json" \
-            --title "Recordem $VERSION" --generate-notes --target "$GITHUB_SHA" --latest
-
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: recorder-${{ needs.check.outputs.version }}
-          path: |
-            apps/recorder/target/release/dist/*.dmg
-            apps/recorder/target/release/dist/notary.log
-          if-no-files-found: ignore
-
-      - name: Remove the signing keychain
-        if: always()
-        run: security delete-keychain "$RUNNER_TEMP/signing.keychain-db" || true
+          files=("$D/Recordem-$VERSION.dmg" "$D/Recordem.app.tar.gz" "$D/Recordem.app.tar.gz.sig" "$D/latest.json")
+          if [ "$READY" = true ]; then
+            gh release create "v$VERSION" "${files[@]}" --title "Recordem $VERSION" --generate-notes --target "$GITHUB_SHA" --latest
+          else
+            # A draft is never releases/latest, so installed apps don't see it.
+            gh release create "v$VERSION" "${files[@]}" --title "Recordem $VERSION" --generate-notes --target "$GITHUB_SHA" --draft
+            echo "::error::v$VERSION left as a draft: the API of this commit isn't live (see the summary)"; exit 1
+          fi

@@ -5,7 +5,8 @@
   "license": "AGPL-3.0-only",
   "scripts": {
     "dev": "bun --env-file=../../.env.development --env-file=../../.env --env-file=../../.env.local --watch src/index.ts",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "bun test"
   },
   "dependencies": {
     "@hono/zod-openapi": "1.6.3",
