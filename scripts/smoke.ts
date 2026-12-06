@@ -17,6 +17,10 @@ const form = (o: Record<string, string>) => ({ method: "POST", headers: { "conte
 const step = (name: string, ok: boolean, detail?: unknown) => { console.log(`${ok ? "✓" : "✗"} ${name}`, detail ?? ""); if (!ok) process.exit(1); };
 const b64url = (b: ArrayBuffer | Uint8Array) => Buffer.from(b as ArrayBuffer).toString("base64url");
 
+// 0. the api says which build it runs (the recorder's release waits for production to report its commit)
+const health = await fetch(`${API}/healthz`).then((r) => r.json()) as { status: string; version: string };
+step("api health reports its build", health.status === "ok" && !!health.version, health.version);
+
 // 1. a public client registers itself (what the CLI or an MCP client does once)
 const reg = await fetch(`${AUTH}/api/auth/oauth2/register`, { method: "POST", headers: { "content-type": "application/json" },
   body: JSON.stringify({ client_name: "smoke", redirect_uris: [REDIRECT], application_type: "native", token_endpoint_auth_method: "none", grant_types: ["authorization_code", "refresh_token"] }) });

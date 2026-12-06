@@ -7,6 +7,7 @@ import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { authenticate, requireScopes, type Env } from "./auth";
 import { mountCredentials } from "./credentials";
+import { healthz } from "./health";
 import { serveProfiles } from "./profiles";
 import { liveMeetings, mount } from "./recordings";
 import { mountSearch } from "./search";
@@ -28,7 +29,7 @@ const app = new OpenAPIHono<Env>({
 });
 
 app.use("*", cors({ origin: ORIGINS, allowHeaders: ["authorization", "content-type"], exposeHeaders: ["www-authenticate"], maxAge: 600 }));
-app.get("/healthz", (c) => c.text("ok"));
+app.get("/healthz", healthz);
 app.get("/files/*", (c) => files(c.req.raw));
 app.get("/v1/openapi.json", (c) => c.json(document(AUTH_URL, API_URL)));
 app.get(routes.readerProfiles.path, (c) => serveProfiles(c.req.raw));
