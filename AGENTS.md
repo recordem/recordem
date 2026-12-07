@@ -53,8 +53,9 @@ Ports are uncommon on purpose (auth 39410, api 39411, web 39412, mcp 39414, site
 ## Testing
 
 **Done means `bin/verify` passes**: a whole Recordem from this checkout (needs only Docker, no keys), the smokes and the portal's e2e
-(`e2e/`, Playwright); screenshots, traces and logs in `.verify/`. A deploy waits for the smokes and the tests tagged `@critical` (what must
-never break: signing in, keeping what was recorded, each person seeing only theirs); keep those few. A bug found by hand gets a test
+(`e2e/`, Playwright); screenshots, traces and logs in `.verify/`. Deploys don't wait on it: run it before calling a change done; the Verify
+workflow runs it on demand (`gh workflow run verify.yml --ref <branch>`). Tests tagged `@critical` are what must never break (signing in,
+keeping what was recorded, each person seeing only theirs); keep those few. A bug found by hand gets a test
 there first. Each test signs up its own person (`user` in `e2e/fixtures.ts`); wait for what the page shows, never for a time; never loosen a
 check to make a test pass.
 
