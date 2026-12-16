@@ -248,11 +248,12 @@ function render(s) {
     }
     case "recording":
       return `
-        <h2><span class="dot"></span>Recording</h2>
+        <h2>${s.paused ? "Paused" : `<span class="dot"></span>Recording`}</h2>
         <p class="muted">${esc(s.title ?? "Untitled meeting")}${s.app_name ? ` · ${esc(s.app_name)}` : ""}</p>
         <div class="timer" data-since="${esc(s.started_at)}">${clock(s.started_at)}</div>
-        ${s.muted ? `<div class="notice">Microphone muted: your voice isn't being recorded or transcribed.</div>` : `<p class="small muted">Stops by itself when the call ends.</p>`}
-        <div class="row">${s.live ? `<button class="btn ghost" data-cmd="open_live">Open live</button>` : ""}<button class="btn ghost" data-cmd="toggle_mute">${s.muted ? "Unmute" : "Mute"}</button><button class="btn" data-cmd="stop">Stop</button></div>${blind(s)}`;
+        ${s.paused ? `<div class="notice">Paused: nothing said in the call is being recorded or transcribed.</div>` : s.muted ? `<div class="notice">Microphone muted: your voice isn't being recorded or transcribed.</div>` : `<p class="small muted">Stops by itself when the call ends.</p>`}
+        <div class="row"><button class="btn ghost" data-cmd="toggle_mute">${s.muted ? "Unmute" : "Mute"}</button><button class="btn ghost" data-cmd="toggle_pause">${s.paused ? "Resume" : "Pause"}</button></div>
+        <div class="row">${s.live ? `<button class="btn ghost" data-cmd="open_live">Open live</button>` : ""}<button class="btn" data-cmd="stop">Stop</button></div>${blind(s)}`;
     case "processing":
       return `
         <h2>${s.step === "sending" ? "Sending" : "Transcribing"}</h2>

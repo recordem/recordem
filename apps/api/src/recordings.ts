@@ -115,23 +115,32 @@ export function mount(app: OpenAPIHono<Env>, db: Db) {
       if (prev.workspaceId !== a.workspace || prev.owner !== a.subject) throw forbidden("this recording id is taken");
       return c.json(await created(a, prev, b.upload), 200);
     }
-    let meetingId = b.meeting_id ?? null;
-    if (meetingId) {
-      const [m] = await db.select({ id: meetings.id }).from(meetings).where(and(eq(meetings.id, meetingId), eq(meetings.workspaceId, a.workspace)));
+    if (b.meeting_id) {
+      const [m] = await db.select({ id: meetings.id }).from(meetings).where(and(eq(meetings.id, b.meeting_id), eq(meetings.workspaceId, a.workspace)));
       if (!m) throw notFound("meeting");
-    } else {
-      const [m] = await db.insert(meetings).values({
-        workspaceId: a.workspace, title: b.title ?? null, callKey: callKey(b.url) ?? callKey(b.title), app: b.app ?? null,
-        startsAt: new Date(b.started_at), createdBy: a.subject,
-      }).returning({ id: meetings.id });
-      meetingId = m.id;
     }
-    const [r] = await db.insert(recordings).values({
-      id: b.id, workspaceId: a.workspace, meetingId, owner: a.subject, client: a.client, startedAt: new Date(b.started_at),
-      ref: b.ref ?? null, metadata: b.metadata ?? {}, config: b.config ?? null, user: b.user ?? null,
-    }).returning();
-    await publish(a.workspace, { type: "recording.created", meeting_id: meetingId, recording_id: r.id, data: {} });
-    return c.json(await created(a, r, b.upload), 200);
+    // Together, so the same recording created twice at once leaves no empty meeting: the second one finds the first's.
+    const r = await db.transaction(async (tx) => {
+      await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${b.id}, 0))`);
+      const [first] = await tx.select().from(recordings).where(eq(recordings.id, b.id));
+      if (first) return { row: first, made: false };
+      let meetingId = b.meeting_id ?? null;
+      if (!meetingId) {
+        const [m] = await tx.insert(meetings).values({
+          workspaceId: a.workspace, title: b.title ?? null, callKey: callKey(b.url) ?? callKey(b.title), app: b.app ?? null,
+          startsAt: new Date(b.started_at), createdBy: a.subject,
+        }).returning({ id: meetings.id });
+        meetingId = m.id;
+      }
+      const [row] = await tx.insert(recordings).values({
+        id: b.id, workspaceId: a.workspace, meetingId, owner: a.subject, client: a.client, startedAt: new Date(b.started_at),
+        ref: b.ref ?? null, metadata: b.metadata ?? {}, config: b.config ?? null, user: b.user ?? null,
+      }).returning();
+      return { row, made: true };
+    });
+    if (r.row.workspaceId !== a.workspace || r.row.owner !== a.subject) throw forbidden("this recording id is taken");
+    if (r.made) await publish(a.workspace, { type: "recording.created", meeting_id: r.row.meetingId, recording_id: r.row.id, data: {} });
+    return c.json(await created(a, r.row, b.upload), 200);
   });
 
   app.openapi(routes.moveRecording, async (c) => {

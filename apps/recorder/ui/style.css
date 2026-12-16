@@ -49,6 +49,7 @@ a:hover { text-decoration-color: currentColor; }
 .icon:hover { background: var(--soft); color: var(--ink); }
 .row { display: flex; gap: 8px; }
 .row > * { flex: 1; }
+.row + .row { margin-top: 8px; }
 
 /* sub-page navigation (in the header) */
 .back { appearance: none; border: 0; background: none; color: var(--muted); font: inherit; cursor: pointer; padding: 2px 0; justify-self: start; }

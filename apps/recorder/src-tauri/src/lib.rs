@@ -133,6 +133,9 @@ struct AppState {
     perms: Mutex<Vec<PermissionItem>>,
     /// The recording's mic is silence while on (the toggle, or the call's own button); off when a recording starts.
     muted: Arc<AtomicBool>,
+    /// Paused by the person: neither side of the call is recorded until they resume.
+    paused: AtomicBool,
+    pause_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     mute_item: Mutex<Option<MenuItem<tauri::Wry>>>,
 }
 
@@ -185,7 +188,7 @@ fn set_phase(app: &AppHandle, p: Phase) {
     if let Some(t) = app.tray_by_id("main") {
         let _ = t.set_icon(Image::from_bytes(if rec { TRAY_REC } else { TRAY }).ok());
         let _ = t.set_icon_as_template(!rec);
-        let _ = t.set_tooltip(Some(tooltip(rec, s.muted.load(Ordering::Relaxed))));
+        let _ = t.set_tooltip(Some(tooltip(rec, s.muted.load(Ordering::Relaxed), s.paused.load(Ordering::Relaxed))));
         // While recording, a click on the icon is a menu: the live window, stop, the app. Otherwise it opens the app.
         if rec != was_rec {
             if let Ok(m) = tray_menu(app, rec) {
@@ -196,12 +199,17 @@ fn set_phase(app: &AppHandle, p: Phase) {
     }
 }
 
-fn tooltip(recording: bool, muted: bool) -> String {
-    match (recording, muted) {
-        (true, true) => format!("{}: recording, mic muted", config::APP),
-        (true, false) => format!("{}: recording", config::APP),
+fn tooltip(recording: bool, muted: bool, paused: bool) -> String {
+    match (recording, paused, muted) {
+        (true, true, _) => format!("{}: paused", config::APP),
+        (true, false, true) => format!("{}: recording, mic muted", config::APP),
+        (true, false, false) => format!("{}: recording", config::APP),
         _ => config::APP.into(),
     }
+}
+
+fn pause_label(paused: bool) -> &'static str {
+    if paused { "Resume recording" } else { "Pause recording" }
 }
 
 fn mute_label(muted: bool) -> &'static str {
@@ -217,8 +225,18 @@ fn show_muted(app: &AppHandle, on: bool) {
     }
     let rec = matches!(s.inner.lock().unwrap().phase, Some(Phase::Recording { .. }));
     if let Some(t) = app.tray_by_id("main") {
-        let _ = t.set_tooltip(Some(tooltip(rec, on)));
+        let _ = t.set_tooltip(Some(tooltip(rec, on, s.paused.load(Ordering::Relaxed))));
     }
+}
+
+/// The recording was paused or goes on: the tray follows.
+fn show_paused(app: &AppHandle, on: bool) {
+    let s = app.state::<Shared>();
+    s.paused.store(on, Ordering::Relaxed);
+    if let Some(item) = s.pause_item.lock().unwrap().as_ref() {
+        let _ = item.set_text(pause_label(on));
+    }
+    show_muted(app, s.muted.load(Ordering::Relaxed));   // the tooltip says both
 }
 
 fn tray_menu(app: &AppHandle, recording: bool) -> tauri::Result<Menu<tauri::Wry>> {
@@ -226,10 +244,13 @@ fn tray_menu(app: &AppHandle, recording: bool) -> tauri::Result<Menu<tauri::Wry>
         let live = MenuItem::with_id(app, "live", "Open in Recordem", true, None::<&str>)?;
         let muted = app.state::<Shared>().muted.load(Ordering::Relaxed);
         let mute = MenuItem::with_id(app, "mute", mute_label(muted), true, None::<&str>)?;
+        let paused = app.state::<Shared>().paused.load(Ordering::Relaxed);
+        let pause = MenuItem::with_id(app, "pause", pause_label(paused), true, None::<&str>)?;
+        *app.state::<Shared>().pause_item.lock().unwrap() = Some(pause.clone());
         let stop = MenuItem::with_id(app, "stop", "Stop recording", true, None::<&str>)?;
         let open = MenuItem::with_id(app, "open", "Show the recorder", true, None::<&str>)?;
         *app.state::<Shared>().mute_item.lock().unwrap() = Some(mute.clone());
-        Menu::with_items(app, &[&live, &mute, &stop, &tauri::menu::PredefinedMenuItem::separator(app)?, &open])
+        Menu::with_items(app, &[&live, &mute, &pause, &stop, &tauri::menu::PredefinedMenuItem::separator(app)?, &open])
     } else {
         let open = MenuItem::with_id(app, "open", "Open", true, None::<&str>)?;
         let label = match update::available() {
@@ -382,6 +403,7 @@ struct Status {
     phase: Phase,
     pending: usize,
     muted: bool,
+    paused: bool,
     /// The Accessibility permission, while it is missing: nobody in the call gets a name without it.
     #[serde(skip_serializing_if = "Option::is_none")]
     blind: Option<Item>,
@@ -403,7 +425,7 @@ fn status(app: AppHandle, state: State<'_, Shared>) -> Status {
         _ => {}
     }
     let pending = state.inner.lock().unwrap().pending;
-    Status { phase, pending, muted: state.muted.load(Ordering::Relaxed), blind }
+    Status { phase, pending, muted: state.muted.load(Ordering::Relaxed), paused: state.paused.load(Ordering::Relaxed), blind }
 }
 
 #[derive(Serialize)]
@@ -717,6 +739,7 @@ async fn start(app: AppHandle, meeting_id: Option<String>) -> Result<(), String>
     })
     .map_err(|e| e.to_string())?;
     st.muted.store(false, Ordering::Relaxed);
+    st.paused.store(false, Ordering::Relaxed);
     {
         let mut inner = st.inner.lock().unwrap();
         inner.recording = Some(Recorded { id: id.clone(), window_id });
@@ -732,16 +755,33 @@ async fn start(app: AppHandle, meeting_id: Option<String>) -> Result<(), String>
     Ok(())
 }
 
+/// What is known of a recording; one left by an earlier run is read from the engine, as it may ask for a token before
+/// `resume` gets to it. Never made up: without its start, it would land on the calendar at the time it was sent.
+async fn known(app: &AppHandle, id: &str) -> anyhow::Result<Known> {
+    if let Some(k) = app.state::<Shared>().inner.lock().unwrap().known.get(id).cloned() {
+        return Ok(k);
+    }
+    let e = engine(app).map_err(anyhow::Error::msg)?;
+    let pending = tauri::async_runtime::spawn_blocking(move || e.pending()).await??;
+    let p = pending.iter().find(|p| p.recording_id == id).ok_or_else(|| anyhow::anyhow!("the recording isn't on this Mac"))?;
+    Ok(app.state::<Shared>().inner.lock().unwrap().known.entry(id.to_string()).or_insert_with(|| left_behind(p)).clone())
+}
+
+/// A recording an earlier run left behind, as the engine kept it.
+fn left_behind(p: &recordem_desktop::Pending) -> Known {
+    let s = |k: &str| p.metadata.get(k).and_then(|v| v.as_str()).map(String::from);
+    Known { started_at: p.started_at.clone(), call: Call { window_id: None, ..Call::of(&p.window) }, meeting_id: s("meeting_id"), title: s("title"), warning: None }
+}
+
 /// Creates the recording on the server (idempotent by id) with an upload token, and hands the token to the engine,
 /// which sends with it. Also how a recording whose token expired gets a fresh one.
 async fn register(app: &AppHandle, id: &str) -> anyhow::Result<String> {
-    let k = app.state::<Shared>().inner.lock().unwrap().known.get(id).cloned().unwrap_or_default();
+    let k = known(app, id).await?;
     let cfg = config::load();
-    let started_at = if k.started_at.is_empty() { now() } else { k.started_at.clone() };
     let r = api::create(&cfg, &api::NewRecording {
         id,
         meeting_id: k.meeting_id.as_deref(),
-        started_at: &started_at,
+        started_at: &k.started_at,
         url: k.call.url.as_deref(),
         app: k.call.app.as_deref(),
         title: k.title.as_deref(),
@@ -783,6 +823,18 @@ fn toggle_mute(app: AppHandle) {
     if let Ok(e) = engine(&app) {
         let _ = e.set_muted(on);
     }
+}
+
+/// Shown as paused only once the engine says so: nobody should believe it isn't recording when it is.
+#[tauri::command]
+fn toggle_pause(app: AppHandle) -> Result<(), String> {
+    let st = app.state::<Shared>();
+    let r = st.inner.lock().unwrap().recording.clone().ok_or("nothing is being recorded")?;
+    let on = !st.paused.load(Ordering::Relaxed);
+    let e = engine(&app)?;
+    if on { e.pause_recording(&r.window_id) } else { e.resume_recording(&r.window_id) }.map_err(|e| e.to_string())?;
+    show_paused(&app, on);
+    Ok(())
 }
 
 #[tauri::command]
@@ -849,6 +901,7 @@ fn on_event(app: &AppHandle, e: Event) {
                 k.title.clone()
             };
             show_muted(app, false);
+            show_paused(app, false);
             match error {
                 Some(message) => {
                     set_phase(app, Phase::Failed { message });
@@ -943,6 +996,8 @@ fn on_upload(app: &AppHandle, id: String, status: UploadStatus, progress: Option
         (inner.known.get(&id).cloned().unwrap_or_default(), busy)
     };
     match status {
+        // Left by an earlier run, while the engine is still starting: `resume` takes care of it.
+        UploadStatus::Waiting if st.engine.get().is_none() => {}
         UploadStatus::Waiting => {
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
@@ -996,10 +1051,7 @@ async fn resume(app: AppHandle) {
         return;
     }
     for p in pending {
-        let call = Call::of(&p.window);
-        let s = |k: &str| p.metadata.get(k).and_then(|v| v.as_str()).map(String::from);
-        let known = Known { started_at: p.started_at.clone(), call: Call { window_id: None, ..call }, meeting_id: s("meeting_id"), title: s("title"), warning: None };
-        app.state::<Shared>().inner.lock().unwrap().known.insert(p.recording_id.clone(), known);
+        app.state::<Shared>().inner.lock().unwrap().known.entry(p.recording_id.clone()).or_insert_with(|| left_behind(&p));
         if p.needs_token && p.ended_at.is_some()
             && let Err(e) = register(&app, &p.recording_id).await
         {
@@ -1022,7 +1074,11 @@ fn start_engine(app: &AppHandle) -> Result<(), String> {
     let mut opts = recordem_desktop::Options::new(engine_path());
     // A permission prompt waits for the person.
     opts.timeout = std::time::Duration::from_secs(150);
-    let client = Client::start(opts, move |e| on_event(&h, e)).map_err(|e| e.to_string())?;
+    // Events on a thread of their own, in order: what they change in the window waits for the main thread, which may be
+    // waiting for an answer of the engine, and the answers come on the thread that calls this.
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || rx.into_iter().for_each(|e| on_event(&h, e)));
+    let client = Client::start(opts, move |e| drop(tx.send(e))).map_err(|e| e.to_string())?;
     let ready = client.init(&settings(&config::load())).map_err(|e| e.to_string())?;
     let st = app.state::<Shared>();
     st.models_ready.store(ready.models_ready, Ordering::Relaxed);
@@ -1091,6 +1147,11 @@ pub fn run() {
                         });
                     }
                     "mute" => toggle_mute(app.clone()),
+                    "pause" => {
+                        if let Err(e) = toggle_pause(app.clone()) {
+                            notify(app, "Recordem", &e);
+                        }
+                    }
                     "stop" => stop(app.clone()),
                     "quit" => {
                         // Never drop a recording on the floor: stop it and let it finish before quitting.
@@ -1156,7 +1217,7 @@ pub fn run() {
                 let _ = w.hide();
             }
         })
-        .invoke_handler(tauri::generate_handler![status, flavor, app_icon, get_config, save_config, login, logout, download_models, lookup, start, stop, toggle_mute, dismiss, show_main, open, open_portal, open_live, version, install_update, request_permission, open_permission, permission_list, finish_onboarding])
+        .invoke_handler(tauri::generate_handler![status, flavor, app_icon, get_config, save_config, login, logout, download_models, lookup, start, stop, toggle_mute, toggle_pause, dismiss, show_main, open, open_portal, open_live, version, install_update, request_permission, open_permission, permission_list, finish_onboarding])
         .run(tauri::generate_context!())
         .expect("error while running the recorder");
 }

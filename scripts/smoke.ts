@@ -81,6 +81,15 @@ const rec = await r.json() as { meeting_id: string; transcript: string };
 step("create recording (and its meeting)", r.ok && rec.transcript === "none", rec);
 r = await call("POST", "/v1/recordings", { id: recId, started_at: startedAt, url });
 step("create again is the same recording", r.ok && (await r.json()).meeting_id === rec.meeting_id);
+{
+  // The recorder may ask twice at once for a recording left unsent: one meeting comes out of it, and no error.
+  const twice = { id: crypto.randomUUID(), started_at: startedAt, title: "Created at once" };
+  const rs = await Promise.all(Array.from({ length: 6 }, () => call("POST", "/v1/recordings", twice)));
+  const { items } = await (await call("GET", "/v1/meetings")).json() as { items: { id: string; title: string | null }[] };
+  const made = items.filter((m) => m.title === twice.title);
+  step("created several times at once: one meeting", rs.every((x) => x.ok) && made.length === 1, { status: rs.map((x) => x.status), made });
+  for (const m of made) await call("DELETE", `/v1/meetings/${m.id}`);
+}
 
 r = await call("POST", "/v1/meetings/context", { url: "abc-defg-hij - Google Meet", app: "google_meet" });
 const ctx = await r.json() as { matches: { meeting_id: string; matched_by: string }[] };
