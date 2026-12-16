@@ -295,7 +295,7 @@ fn show_prompt(app: &AppHandle) {
         color: None,
     };
     let b = tauri::WebviewWindowBuilder::new(app, "prompt", tauri::WebviewUrl::App("prompt.html".into()))
-        .title("Record this call?")
+        .title("Recordem")
         .inner_size(W, H)
         .decorations(false)
         .transparent(true)
@@ -404,6 +404,9 @@ struct Status {
     pending: usize,
     muted: bool,
     paused: bool,
+    /// A newer version, while the card offers it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    update: Option<String>,
     /// The Accessibility permission, while it is missing: nobody in the call gets a name without it.
     #[serde(skip_serializing_if = "Option::is_none")]
     blind: Option<Item>,
@@ -425,7 +428,7 @@ fn status(app: AppHandle, state: State<'_, Shared>) -> Status {
         _ => {}
     }
     let pending = state.inner.lock().unwrap().pending;
-    Status { phase, pending, muted: state.muted.load(Ordering::Relaxed), paused: state.paused.load(Ordering::Relaxed), blind }
+    Status { phase, pending, muted: state.muted.load(Ordering::Relaxed), paused: state.paused.load(Ordering::Relaxed), update: update::offered(&app), blind }
 }
 
 #[derive(Serialize)]
@@ -845,6 +848,13 @@ fn stop(app: AppHandle) {
     }
 }
 
+/// "Not now" on the card that offers a newer version: it asks again tomorrow.
+#[tauri::command]
+fn later(app: AppHandle) {
+    update::later();
+    hide_prompt(&app);
+}
+
 /// From the call prompt: the main window, for the choices the prompt doesn't have.
 #[tauri::command]
 fn show_main(app: AppHandle) {
@@ -1217,7 +1227,7 @@ pub fn run() {
                 let _ = w.hide();
             }
         })
-        .invoke_handler(tauri::generate_handler![status, flavor, app_icon, get_config, save_config, login, logout, download_models, lookup, start, stop, toggle_mute, toggle_pause, dismiss, show_main, open, open_portal, open_live, version, install_update, request_permission, open_permission, permission_list, finish_onboarding])
+        .invoke_handler(tauri::generate_handler![status, flavor, app_icon, get_config, save_config, login, logout, download_models, lookup, start, stop, toggle_mute, toggle_pause, dismiss, show_main, open, open_portal, open_live, version, install_update, later, request_permission, open_permission, permission_list, finish_onboarding])
         .run(tauri::generate_context!())
         .expect("error while running the recorder");
 }
