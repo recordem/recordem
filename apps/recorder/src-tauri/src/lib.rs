@@ -21,7 +21,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use tauri::image::Image;
 use tauri::menu::{Menu, MenuItem};
 use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Manager, State, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_notification::NotificationExt;
@@ -135,8 +135,10 @@ struct AppState {
     muted: Arc<AtomicBool>,
     /// Paused by the person: neither side of the call is recorded until they resume.
     paused: AtomicBool,
-    pause_item: Mutex<Option<MenuItem<tauri::Wry>>>,
     mute_item: Mutex<Option<MenuItem<tauri::Wry>>>,
+    /// What the menu-bar icon shows now, to change it only when it would show something else.
+    tray_key: Mutex<String>,
+    tray_title: Mutex<String>,
 }
 
 type Shared = Arc<AppState>;
@@ -174,7 +176,6 @@ fn settings(c: &config::Config) -> Settings {
 
 fn set_phase(app: &AppHandle, p: Phase) {
     let s = app.state::<Shared>();
-    let rec = matches!(p, Phase::Recording { .. });
     // "Record this call?" stays above the call until answered: clicking into the call would bury it, and a menu-bar
     // app has no Dock icon or Cmd-Tab entry to find it again.
     if let Some(w) = app.get_webview_window("main") {
@@ -183,20 +184,8 @@ fn set_phase(app: &AppHandle, p: Phase) {
     if !matches!(p, Phase::Detected { .. }) {
         hide_prompt(app);
     }
-    let was_rec = matches!(s.inner.lock().unwrap().phase, Some(Phase::Recording { .. }));
     s.inner.lock().unwrap().phase = Some(p);
-    if let Some(t) = app.tray_by_id("main") {
-        let _ = t.set_icon(Image::from_bytes(if rec { TRAY_REC } else { TRAY }).ok());
-        let _ = t.set_icon_as_template(!rec);
-        let _ = t.set_tooltip(Some(tooltip(rec, s.muted.load(Ordering::Relaxed), s.paused.load(Ordering::Relaxed))));
-        // While recording, a click on the icon is a menu: the live window, stop, the app. Otherwise it opens the app.
-        if rec != was_rec {
-            if let Ok(m) = tray_menu(app, rec) {
-                let _ = t.set_menu(Some(m));
-            }
-            let _ = t.set_show_menu_on_left_click(rec);
-        }
-    }
+    refresh_tray(app);
 }
 
 fn tooltip(recording: bool, muted: bool, paused: bool) -> String {
@@ -231,44 +220,122 @@ fn show_muted(app: &AppHandle, on: bool) {
 
 /// The recording was paused or goes on: the tray follows.
 fn show_paused(app: &AppHandle, on: bool) {
-    let s = app.state::<Shared>();
-    s.paused.store(on, Ordering::Relaxed);
-    if let Some(item) = s.pause_item.lock().unwrap().as_ref() {
-        let _ = item.set_text(pause_label(on));
-    }
-    show_muted(app, s.muted.load(Ordering::Relaxed));   // the tooltip says both
+    app.state::<Shared>().paused.store(on, Ordering::Relaxed);
+    refresh_tray(app);
 }
 
-fn tray_menu(app: &AppHandle, recording: bool) -> tauri::Result<Menu<tauri::Wry>> {
+/// The menu's first line: what the recorder is doing, or what it waits for.
+fn doing(app: &AppHandle) -> String {
+    let s = app.state::<Shared>();
+    let phase = s.inner.lock().unwrap().phase.clone();
+    let of = |what: &str, title: Option<String>| title.map_or(what.into(), |t| format!("{what}: {t}"));
+    match phase.filter(|p| !matches!(p, Phase::Idle | Phase::Done { .. })).unwrap_or_else(|| resting(app, &config::load())) {
+        Phase::Setup => "Not signed in".into(),
+        Phase::Models { .. } => "Needs the transcription model".into(),
+        Phase::Permissions { .. } => "Needs permission to record".into(),
+        Phase::Idle | Phase::Done { .. } => "Waiting for a call".into(),
+        Phase::Detected { .. } => "A call started".into(),
+        Phase::Recording { title, .. } => of(if s.paused.load(Ordering::Relaxed) { "Paused" } else { "Recording" }, title),
+        Phase::Processing { step, title, .. } => of(if step == "sending" { "Sending" } else { "Transcribing" }, title),
+        Phase::Failed { .. } => "Something went wrong".into(),
+    }
+}
+
+fn tray_menu(app: &AppHandle, recording: bool, doing: &str) -> tauri::Result<Menu<tauri::Wry>> {
+    let item = |id: &str, text: &str, on: bool| MenuItem::with_id(app, id, text, on, None::<&str>);
+    let line = || tauri::menu::PredefinedMenuItem::separator(app);
+    let state = item("state", doing, false)?;
     if recording {
-        let live = MenuItem::with_id(app, "live", "Open in Recordem", true, None::<&str>)?;
-        let muted = app.state::<Shared>().muted.load(Ordering::Relaxed);
-        let mute = MenuItem::with_id(app, "mute", mute_label(muted), true, None::<&str>)?;
-        let paused = app.state::<Shared>().paused.load(Ordering::Relaxed);
-        let pause = MenuItem::with_id(app, "pause", pause_label(paused), true, None::<&str>)?;
-        *app.state::<Shared>().pause_item.lock().unwrap() = Some(pause.clone());
-        let stop = MenuItem::with_id(app, "stop", "Stop recording", true, None::<&str>)?;
-        let open = MenuItem::with_id(app, "open", "Show the recorder", true, None::<&str>)?;
-        *app.state::<Shared>().mute_item.lock().unwrap() = Some(mute.clone());
-        Menu::with_items(app, &[&live, &mute, &pause, &stop, &tauri::menu::PredefinedMenuItem::separator(app)?, &open])
+        let s = app.state::<Shared>();
+        let mute = item("mute", mute_label(s.muted.load(Ordering::Relaxed)), true)?;
+        *s.mute_item.lock().unwrap() = Some(mute.clone());
+        let pause = item("pause", pause_label(s.paused.load(Ordering::Relaxed)), true)?;
+        let stop = item("stop", "Stop recording", true)?;
+        Menu::with_items(app, &[&state, &line()?, &pause, &mute, &stop, &line()?, &item("live", "Open in browser", true)?, &item("open", "Show window", true)?])
     } else {
-        let open = MenuItem::with_id(app, "open", "Open", true, None::<&str>)?;
-        let label = match update::available() {
+        let update = match update::available() {
             Some(v) => format!("Update to {v} and restart"),
             None => "Check for updates".into(),
         };
-        let upd = MenuItem::with_id(app, "update", label, !DEV, None::<&str>)?;
-        let quit = MenuItem::with_id(app, "quit", "Quit", true, None::<&str>)?;
-        Menu::with_items(app, &[&open, &upd, &quit])
+        Menu::with_items(app, &[
+            &state, &line()?,
+            &item("record", "Record now", doing == "Waiting for a call")?, &item("portal", "Open in browser", true)?, &item("open", "Show window", true)?, &line()?,
+            &item("settings", "Settings…", true)?, &item("update", &update, !DEV)?, &line()?,
+            &item("quit", "Quit", true)?,
+        ])
     }
 }
 
-/// The menu again, as the recording state and the update say.
+/// The menu-bar icon as things are now: its color, its menu, the time beside it. The menu is only replaced when it
+/// would say something else, as that closes it if it's open.
 fn refresh_tray(app: &AppHandle) {
-    let rec = matches!(app.state::<Shared>().inner.lock().unwrap().phase, Some(Phase::Recording { .. }));
-    if let (Some(t), Ok(m)) = (app.tray_by_id("main"), tray_menu(app, rec)) {
-        let _ = t.set_menu(Some(m));
+    let s = app.state::<Shared>();
+    let Some(t) = app.tray_by_id("main") else { return };
+    let rec = matches!(s.inner.lock().unwrap().phase, Some(Phase::Recording { .. }));
+    let (muted, paused) = (s.muted.load(Ordering::Relaxed), s.paused.load(Ordering::Relaxed));
+    let doing = doing(app);
+    let key = format!("{rec} {paused} {doing} {:?}", update::available());
+    if std::mem::replace(&mut *s.tray_key.lock().unwrap(), key.clone()) != key {
+        let red = rec && !paused;
+        let _ = t.set_icon(Image::from_bytes(if red { TRAY_REC } else { TRAY }).ok());
+        let _ = t.set_icon_as_template(!red);
+        if let Ok(m) = tray_menu(app, rec, &doing) {
+            let _ = t.set_menu(Some(m));
+        }
+        // While recording, a click on the icon is the menu: pause, stop, the live page. Otherwise it opens the window.
+        let _ = t.set_show_menu_on_left_click(rec);
     }
+    let _ = t.set_tooltip(Some(tooltip(rec, muted, paused)));
+    show_clock(app);
+}
+
+/// Beside the icon: how long the call has been recorded, or that it's paused; nothing when there is no recording.
+fn show_clock(app: &AppHandle) {
+    let s = app.state::<Shared>();
+    let since = match &s.inner.lock().unwrap().phase {
+        Some(Phase::Recording { started_at, .. }) => chrono::DateTime::parse_from_rfc3339(started_at).ok(),
+        _ => None,
+    };
+    let text = since.map(|t| {
+        let secs = (chrono::Utc::now() - t.to_utc()).num_seconds().max(0);
+        match (s.paused.load(Ordering::Relaxed), secs / 3600) {
+            (true, _) => "Paused".into(),
+            (_, 0) => format!("{}:{:02}", secs / 60, secs % 60),
+            (_, h) => format!("{h}:{:02}:{:02}", secs / 60 % 60, secs % 60),
+        }
+    });
+    let title = [DEV.then(|| "DEV".to_string()), text].into_iter().flatten().collect::<Vec<_>>().join(" ");
+    if std::mem::replace(&mut *s.tray_title.lock().unwrap(), title.clone()) != title
+        && let Some(t) = app.tray_by_id("main")
+    {
+        let _ = t.set_title(Some(&title));
+        #[cfg(target_os = "macos")]
+        even_digits(&t, &title);
+    }
+}
+
+/// The time beside the icon in digits of one width, as the system's clock: the icons next to it would move every second.
+#[cfg(target_os = "macos")]
+fn even_digits(t: &tauri::tray::TrayIcon, title: &str) {
+    use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
+    let title = std::ffi::CString::new(title).unwrap_or_default();
+    let _ = t.with_inner_tray_icon(move |t| {
+        let Some(item) = t.ns_status_item() else { return };
+        // SAFETY: on the main thread (with_inner_tray_icon); every object is checked or returned non-null by its class.
+        unsafe {
+            let button: Option<Retained<AnyObject>> = msg_send![&*item, button];
+            let font: Option<Retained<AnyObject>> = msg_send![class!(NSFont), menuBarFontOfSize: 0.0f64];
+            let (Some(button), Some(font)) = (button, font) else { return };
+            let size: f64 = msg_send![&*font, pointSize];
+            let font: Retained<AnyObject> = msg_send![class!(NSFont), monospacedDigitSystemFontOfSize: size, weight: 0.0f64];
+            let key: Retained<AnyObject> = msg_send![class!(NSString), stringWithUTF8String: c"NSFont".as_ptr()];
+            let text: Retained<AnyObject> = msg_send![class!(NSString), stringWithUTF8String: title.as_ptr()];
+            let attributes: Retained<AnyObject> = msg_send![class!(NSDictionary), dictionaryWithObject: &*font, forKey: &*key];
+            let blank: objc2::rc::Allocated<AnyObject> = msg_send![class!(NSAttributedString), alloc];
+            let styled: Retained<AnyObject> = msg_send![blank, initWithString: &*text, attributes: &*attributes];
+            let _: () = msg_send![&*button, setAttributedTitle: &*styled];
+        }
+    });
 }
 
 /// A call is being recorded, processed or sent, or one was just noticed: no restart now.
@@ -404,6 +471,8 @@ struct Status {
     pending: usize,
     muted: bool,
     paused: bool,
+    /// The first setup was seen through.
+    onboarded: bool,
     /// A newer version, while the card offers it.
     #[serde(skip_serializing_if = "Option::is_none")]
     update: Option<String>,
@@ -428,7 +497,7 @@ fn status(app: AppHandle, state: State<'_, Shared>) -> Status {
         _ => {}
     }
     let pending = state.inner.lock().unwrap().pending;
-    Status { phase, pending, muted: state.muted.load(Ordering::Relaxed), paused: state.paused.load(Ordering::Relaxed), update: update::offered(&app), blind }
+    Status { phase, pending, muted: state.muted.load(Ordering::Relaxed), paused: state.paused.load(Ordering::Relaxed), onboarded: config::load().onboarded, update: update::offered(&app), blind }
 }
 
 #[derive(Serialize)]
@@ -451,8 +520,10 @@ struct ConfigView {
 }
 
 #[tauri::command]
-fn get_config(app: AppHandle) -> ConfigView {
+async fn get_config(app: AppHandle) -> ConfigView {
     let c = config::load();
+    // Listing the microphones is enough for macOS to ask for one: not before the person allowed it, in its step.
+    let allowed = permissions(&app).iter().any(|p| p.permission == Permission::Microphone && p.status == PermissionStatus::Granted);
     ConfigView {
         signed_in: c.signed_in(),
         api_url: c.api_url,
@@ -468,7 +539,7 @@ fn get_config(app: AppHandle) -> ConfigView {
         mic_device: c.mic_device,
         vocabulary: c.vocabulary,
         live: c.live,
-        mics: engine(&app).ok().and_then(|e| e.list_devices().ok()).unwrap_or_default(),
+        mics: engine(&app).ok().filter(|_| allowed).and_then(|e| e.list_devices().ok()).unwrap_or_default(),
     }
 }
 
@@ -939,6 +1010,7 @@ fn on_event(app: &AppHandle, e: Event) {
                 p.status = status;
             }
             drop(perms);
+            refresh_tray(app);
             // A menu-bar app has no window open to say it: whoever set it up before this was asked for sees it at the start.
             let c = config::load();
             if permission == Permission::Accessibility && status == PermissionStatus::NotRequested && c.onboarded && !c.unnamed {
@@ -1110,7 +1182,6 @@ pub fn run() {
         .manage(Shared::default())
         .setup(|app| {
             let handle = app.handle().clone();
-            let menu = tray_menu(app.handle(), false)?;
             // Lives in the menu bar only (no Dock icon): click opens the window, right-click shows the menu.
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
@@ -1118,7 +1189,6 @@ pub fn run() {
                 .icon(Image::from_bytes(TRAY)?)
                 .icon_as_template(true)
                 .tooltip(config::APP)
-                .menu(&menu)
                 .show_menu_on_left_click(false)
                 .on_tray_icon_event(|tray, ev| {
                     if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev {
@@ -1132,6 +1202,19 @@ pub fn run() {
                 })
                 .on_menu_event(|app, ev| match ev.id.as_ref() {
                     "open" => show(app),
+                    "record" => {
+                        show(app);
+                        tauri::async_runtime::spawn(detected(app.clone(), None, false));
+                    }
+                    "portal" => {
+                        if let Err(e) = open_portal(app.clone()) {
+                            notify(app, "Recordem", &e);
+                        }
+                    }
+                    "settings" => {
+                        show(app);
+                        let _ = app.emit("settings", ());
+                    }
                     "live" => {
                         let app = app.clone();
                         tauri::async_runtime::spawn(async move {
@@ -1176,9 +1259,6 @@ pub fn run() {
                     _ => {}
                 })
                 .build(app)?;
-            if DEV && let Some(t) = app.tray_by_id("main") {
-                let _ = t.set_title(Some("DEV"));
-            }
 
             // The engine: calls, recording, transcription, sending. Without it there is nothing to do but say so.
             if let Err(e) = start_engine(&handle) {
@@ -1191,6 +1271,14 @@ pub fn run() {
             if app.autolaunch().is_enabled().unwrap_or(false) != cfg.launch_at_login {
                 apply_autostart(&handle, cfg.launch_at_login);
             }
+            refresh_tray(&handle);
+            let h = handle.clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    show_clock(&h);
+                }
+            });
             let pending = handle.state::<Shared>().inner.lock().unwrap().pending;
             if !matches!(resting(&handle, &cfg), Phase::Idle) || pending > 0 {
                 show(&handle);

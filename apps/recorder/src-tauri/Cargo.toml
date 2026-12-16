@@ -1,6 +1,6 @@
 [package]
 name = "recordem-recorder"
-version = "0.3.4"
+version = "0.3.5"
 edition = "2024"
 description = "Recordem for the Mac: notices calls, records them through recordem-desktop and sends them to a Recordem server"
 license = "MIT"
@@ -34,3 +34,6 @@ dirs = "6"
 sha2 = "0.10"
 base64 = "0.22"
 rand = "0.9"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"

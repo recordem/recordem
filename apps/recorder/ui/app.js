@@ -6,6 +6,7 @@ let showSettings = false;
 let showPerms = false;   // Settings → Permissions
 let permsKey = "";       // what the permissions page shows, so the refresh only redraws on a change
 let last = "";       // the last rendered phase, so typing in a form isn't wiped by the poll
+let ready = false;      // the first setup just ended: "You're ready", until they close it
 let selected = null; // the meeting id picked in the "detected" list ("" = a new meeting)
 
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[c]);
@@ -53,14 +54,24 @@ function serverGroup(c, open) {
     </details>`;
 }
 
-async function settings() {
+/** Where the first setup is: signing in, the model, the permissions, ready. */
+const steps = (n) => `<div class="steps" role="img" aria-label="Step ${n} of 4">${[1, 2, 3, 4].map((i) => `<i class="${i <= n ? "on" : ""}"></i>`).join("")}</div>`;
+const points = (list) => `<ul class="points">${list.map(([b, t]) => `<li><b>${b}</b> ${t}</li>`).join("")}</ul>`;
+
+async function settings(first) {
   const c = await invoke("get_config");
   const val = (id) => document.getElementById(id)?.value ?? "";
   if (!c.signed_in) {
     $view.innerHTML = `
-      <h2>Sign in to Recordem</h2>
-      <p class="muted">Your browser opens the sign-in and comes back here.</p>
-      <button class="btn" id="login">Sign in</button>
+      ${first ? `${steps(1)}
+      <h1>Your calls, written down.</h1>
+      ${points([
+        ["It notices the call.", "Meet, Zoom or Teams: a card asks whether to record."],
+        ["It writes on this Mac.", "What was said, and by whom."],
+        ["You find it later.", "Search, notes and action items, in your browser and for your agents."],
+      ])}` : `<h2>Sign in to Recordem</h2>`}
+      <button class="btn" id="login">${first ? "Sign in to start" : "Sign in"}</button>
+      <p class="muted small" style="margin-top:8px">Your browser opens the sign-in and comes back here.</p>
       <p id="err" class="error" style="margin-top:10px"></p>
       ${serverGroup(c, !c.api_url)}`;
     document.getElementById("login").onclick = async () => {
@@ -205,8 +216,9 @@ function render(s) {
       const pct = s.total ? Math.round((s.done / s.total) * 100) : 0;
       const busy = s.done > 0 && !s.error;
       return `
-        <h2>Transcription model</h2>
-        <p class="muted">Transcription runs on this Mac. First I download Whisper (${mb(s.total)}), once.</p>
+        ${s.onboarded ? "" : steps(2)}
+        <h2>Transcribe on this Mac</h2>
+        <p class="muted">Recordem listens with Whisper, a speech model that runs here. It's ${mb(s.total)}, downloaded once.</p>
         ${busy ? `<div class="bar"><i style="width:${pct}%"></i></div><p class="small muted">${mb(s.done)} of ${mb(s.total)}</p>` : ""}
         ${s.error ? `<p class="error">${esc(s.error)}</p>` : ""}
         ${busy ? "" : `<button class="btn" data-cmd="download_models">Download</button>`}`;
@@ -215,6 +227,7 @@ function render(s) {
       const missing = s.items.filter((i) => i.status !== "granted");
       const names = missing.length === 1 && missing[0].id === "accessibility";
       return `
+        ${s.onboarded ? "" : steps(3)}
         <h2>${names ? "Who said what" : "Allow recording"}</h2>
         <p class="muted">${names ? "To put names on the voices, Recordem has to see who is speaking in the call." : "Recordem needs these to hear a call and tell who said what."}</p>
         <div class="group">${permRows(s.items)}</div>
@@ -225,10 +238,20 @@ function render(s) {
         ${names ? `<button class="btn ghost" id="perm-skip" style="margin-top:8px">Continue without names</button>` : ""}`;
     }
     case "idle":
+      if (ready) return `
+        ${steps(4)}
+        <h1>You're ready.</h1>
+        ${points([
+          ["Join a call.", "A card at the top right of the screen asks whether to record."],
+          ["Look at the menu bar.", "The time shows next to the icon. Click it to pause, mute or stop."],
+          ["Hang up.", "Recording stops by itself, and the notes are in your browser a few minutes later."],
+        ])}
+        <div class="notice">Let the others know when a call is recorded.</div>
+        <div class="row"><button class="btn ghost" data-cmd="open_portal">Open in browser</button><button class="btn" id="ready">Done</button></div>`;
       return `
         <h2>Waiting for a call</h2>
         <p class="muted">When Meet, Zoom or Teams takes the microphone, I'll ask whether to record.</p>
-        <div class="row"><button class="btn ghost" data-cmd="lookup">Record now</button><button class="btn ghost" data-cmd="open_portal">Open Recordem</button></div>${blind(s)}`;
+        <div class="row"><button class="btn ghost" data-cmd="lookup">Record now</button><button class="btn ghost" data-cmd="open_portal">Open in browser</button></div>${blind(s)}`;
     case "detected": {
       const m = s.matches;
       if (selected === null && m?.length) selected = m[0].meeting_id;
@@ -265,7 +288,7 @@ function render(s) {
         <h2>Transcript sent ✓</h2>
         <p class="muted">${esc(s.title ?? "Untitled meeting")}</p>
         ${s.warning ? `<div class="notice">${esc(s.warning)}</div>` : ""}
-        <div class="row">${s.meeting_id ? `<button class="btn ghost" id="openit">Open in Recordem</button>` : ""}<button class="btn" data-cmd="dismiss">OK</button></div>`;
+        <div class="row">${s.meeting_id ? `<button class="btn ghost" id="openit">Open in browser</button>` : ""}<button class="btn" data-cmd="dismiss">OK</button></div>`;
     case "failed":
       return `<h2>Something went wrong</h2><p class="error">${esc(s.message)}</p><button class="btn" data-cmd="dismiss">OK</button>`;
     default:
@@ -278,7 +301,7 @@ async function tick(force) {
   if (showSettings) { header({ title: "Settings", back: "Back", onBack: toMain }); if (force) settings(); return; }
   header(null);
   const s = await invoke("status");
-  if (s.phase === "setup") { if (last !== "setup" || force) { last = "setup"; settings(); } return; }
+  if (s.phase === "setup") { if (last !== "setup" || force) { last = "setup"; settings(!s.onboarded); } return; }
   $foot.textContent = s.pending ? `${s.pending} recording${s.pending > 1 ? "s" : ""} waiting to be sent` : $foot.textContent;
   const key = JSON.stringify(s);
   if (!force && key === last) {
@@ -293,9 +316,12 @@ async function tick(force) {
   for (const r of $view.querySelectorAll("input[name=meeting]")) r.onchange = () => { selected = r.value; };
   bindPerms();
   const done = document.getElementById("perm-done");
-  if (done) done.onclick = () => run("finish_onboarding", { unnamed: false });
+  const finish = (unnamed) => { ready = !s.onboarded; run("finish_onboarding", { unnamed }); };
+  if (done) done.onclick = () => finish(false);
   const skip = document.getElementById("perm-skip");
-  if (skip) skip.onclick = () => run("finish_onboarding", { unnamed: true });
+  if (skip) skip.onclick = () => finish(true);
+  const seen = document.getElementById("ready");
+  if (seen) seen.onclick = () => { ready = false; tick(true); };
   const go = document.getElementById("go");
   if (go) go.onclick = () => {
     const pick = (s.matches ?? []).find((x) => x.meeting_id === selected);
@@ -330,6 +356,7 @@ invoke("flavor").then((f) => {
   document.getElementById("top").dataset.key = "";
   tick(true);
 });
+window.__TAURI__.event.listen("settings", () => { showSettings = true; showPerms = false; tick(true); });
 tick(true);
 setInterval(() => tick(false), 700);
 version();
