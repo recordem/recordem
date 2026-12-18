@@ -44,7 +44,8 @@ async function tick() {
     <button class="go" id="go" ${m === null ? "disabled" : ""}>Record</button>
     <button class="x" id="x" title="Not now" aria-label="Not now">×</button>`;
   document.getElementById("go").onclick = async () => {
-    try { await invoke("start", { meetingId: best?.meeting_id ?? null }); } catch (e) { alert(e); }
+    // alert() shows nothing in this webview: the error takes the title's line.
+    try { await invoke("start", { meetingId: best?.meeting_id ?? null }); } catch (e) { const t2 = $pill.querySelector(".t2"); t2.textContent = String(e); t2.title = String(e); }
   };
   document.getElementById("x").onclick = () => invoke("dismiss");
   document.getElementById("other").onclick = () => invoke("show_main");

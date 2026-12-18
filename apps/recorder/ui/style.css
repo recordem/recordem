@@ -126,6 +126,8 @@ label.opt input { margin-top: 3px; accent-color: var(--ink); }
 details summary { cursor: pointer; list-style: none; }
 details summary::-webkit-details-marker { display: none; }
 .item .label b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#oops { margin: 0 16px 6px; }
+#oops:empty { display: none; }
 
 /* Settings → Model */
 .seg { display: flex; background: var(--soft); border-radius: 8px; padding: 2px; margin: 0 0 10px; }
