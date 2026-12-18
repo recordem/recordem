@@ -195,6 +195,26 @@ impl Client {
         self.call("downloadModels", json!({})).map(drop)
     }
 
+    /// The speech models a person can pick, and which are downloaded.
+    pub fn list_models(&self) -> Result<Vec<ModelInfo>, Error> {
+        self.typed("listModels", json!({}))
+    }
+
+    /// Downloads one model; progress comes as `model-download` events with its id.
+    pub fn download_model(&self, model: &str) -> Result<(), Error> {
+        self.call("downloadModel", json!({ "model": model })).map(drop)
+    }
+
+    /// Stops a `downloadModel`: it ends with a `model-download` event whose error is "cancelled".
+    pub fn cancel_model_download(&self, model: &str) -> Result<(), Error> {
+        self.call("cancelModelDownload", json!({ "model": model })).map(drop)
+    }
+
+    /// Deletes a downloaded model; one the settings pick can't be.
+    pub fn delete_model(&self, model: &str) -> Result<(), Error> {
+        self.call("deleteModel", json!({ "model": model })).map(drop)
+    }
+
     pub fn pending(&self) -> Result<Vec<Pending>, Error> {
         self.typed("pending", json!({}))
     }

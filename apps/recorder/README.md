@@ -43,10 +43,12 @@ A server can offer a "Connect the recorder" link: `recordem://login?api=…&auth
 doesn't inherit, so `Cargo.lock` (the workspace's, in this folder) was seeded from theirs: when bumping `rev`, copy their `Cargo.lock` again
 and rebuild. Never depend on anything under their `enterprise/` (commercial license).
 
-**Speech recognition** is an engine behind one interface (`engine/src/asr.rs`), chosen per use in `config.json`:
-`asr_live` (the draft during the call) and `asr_final` (the pass after it), each `"whisper"` (default), `"parakeet"`
-or `"parakeet:ultra"`. Parakeet runs in a helper process (`parakeet/`, Swift, FluidAudio on the Neural Engine,
-Apache-2.0) bundled next to the app; its models (~480 MB) download into `models/parakeet/` the first time. Compare
+**Speech recognition** is an engine behind one interface (`engine/src/asr.rs`), and the model is picked per use in
+Settings → Model: `asr_live` (the draft during the call) and `asr_final` (the pass after it) in `config.json`. The list
+is `engine/src/models.rs`: Whisper Small, Medium, Large v3 Turbo (`"whisper"`, the default) and Large v3, and Parakeet
+v2, v3 (`"parakeet"`) and Ultra. Each downloads into `models/` when picked there, and only the default comes with the
+first setup. Parakeet runs in a helper process (`parakeet/`, Swift, FluidAudio on the Neural Engine, Apache-2.0)
+bundled next to the app, which also fetches its models (`--download`) and says whether one is there (`--check`). Compare
 engines on the same audio, the way the recorder runs them:
 `cargo run --release -p recordem-engine --features bench --bin asr-bench -- call.wav whisper parakeet --lang pt,en` (with
 `RECORDEM_PARAKEET=parakeet/.build/release/recordem-parakeet` outside the bundle). A 16.5 min call (Oct 2026):
@@ -95,5 +97,5 @@ call code; without it the match is by time only). Releases: `scripts/release.sh`
 
 ## Where things live on the Mac
 
-`~/Library/Application Support/Recordem/`: `config.json` (0600, with the sign-in tokens), `models/` (574 MB, once),
+`~/Library/Application Support/Recordem/`: `config.json` (0600, with the sign-in tokens), `models/` (574 MB, plus the models picked in Settings → Model),
 `recordings/<id>/`. A recording that wasn't sent (offline, app quit) is resumed on the next start.

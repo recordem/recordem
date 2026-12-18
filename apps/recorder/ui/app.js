@@ -4,6 +4,10 @@ const $view = document.getElementById("view");
 const $foot = document.getElementById("foot");
 let showSettings = false;
 let showPerms = false;   // Settings → Permissions
+let showModels = false;  // Settings → Model
+let modelSlot = "final"; // which of the two the Model page picks: the pass after the call, or the live draft
+let modelsKey = "";      // what the Model page shows, so the refresh only redraws on a change
+let deleting = null;     // the model whose trash was clicked: a second click deletes it (no confirm() in the webview)
 let permsKey = "";       // what the permissions page shows, so the refresh only redraws on a change
 let last = "";       // the last rendered phase, so typing in a form isn't wiped by the poll
 let ready = false;      // the first setup just ended: "You're ready", until they close it
@@ -33,10 +37,10 @@ function header(page) {
     : `<span class="logo" aria-hidden="true"></span><strong>Recordem</strong>${document.documentElement.dataset.flavor === "dev" ? `<span class="tag">DEV</span>` : ""}
        <button id="gear" class="icon" title="Settings" aria-label="Settings">⚙</button>`;
   if (page) document.getElementById("back").onclick = page.onBack;
-  else document.getElementById("gear").onclick = () => { showSettings = true; showPerms = false; tick(true); };
+  else document.getElementById("gear").onclick = () => { showSettings = true; showPerms = false; showModels = false; tick(true); };
 }
-const toMain = () => { showSettings = false; showPerms = false; permsKey = ""; tick(true); };
-const toSettings = () => { showPerms = false; showSettings = true; permsKey = ""; tick(true); };
+const toMain = () => { showSettings = false; showPerms = false; showModels = false; permsKey = ""; tick(true); };
+const toSettings = () => { deleting = null; showPerms = false; showModels = false; showSettings = true; permsKey = ""; modelsKey = ""; tick(true); };
 
 const toggle = (id, on) => `<label class="switch"><input type="checkbox" id="${id}" ${on ? "checked" : ""}><i></i></label>`;
 const LANGS = [["en", "English"], ["pt", "Portuguese"], ["es", "Spanish"], ["fr", "French"], ["de", "German"]];
@@ -86,6 +90,8 @@ async function settings(first) {
     return;
   }
   const items = await invoke("permission_list").catch(() => []);
+  const ms = await invoke("models").catch(() => null);
+  const named = (id) => ms?.models.find((m) => m.id === id)?.name ?? id;
   const missing = items.filter((i) => i.status !== "granted").length;
   const initial = (c.account || "?").trim()[0]?.toUpperCase() ?? "?";
   let langs = [...c.languages];
@@ -113,6 +119,7 @@ async function settings(first) {
 
     <div class="group-title">Transcription</div>
     <div class="group">
+      ${ms ? `<div class="item link" id="model"><div class="label"><b>Model</b><span>${esc(named(ms.asr_final))}${c.live ? ` · live: ${esc(named(ms.asr_live))}` : ""}</span></div><span class="chev">›</span></div>` : ""}
       <div class="item stack"><div class="label"><b>Languages</b><span>Each turn is transcribed in the one it sounds like</span></div>
         <div class="chips" id="langs">${LANGS.map(([v, l]) => `<button data-lang="${v}" aria-pressed="${langs.includes(v)}">${l}</button>`).join("")}</div></div>
       <div class="item"><div class="label"><b>Live transcript</b><span>While the call goes on, in the portal</span></div>${toggle("live", c.live)}</div>
@@ -153,6 +160,8 @@ async function settings(first) {
     if (confirm("Sign out on this Mac?")) { await invoke("logout"); showSettings = false; tick(true); }
   };
   document.getElementById("perms").onclick = () => { showSettings = false; showPerms = true; permsKey = ""; tick(true); };
+  const model = document.getElementById("model");
+  if (model) model.onclick = () => { showSettings = false; showModels = true; modelSlot = "final"; modelsKey = ""; tick(true); };
 }
 
 const PERMS = {
@@ -203,6 +212,67 @@ function bindPerms() {
     permsKey = ""; tick(true);
   };
   for (const b of $view.querySelectorAll("[data-open]")) b.onclick = () => invoke("open_permission", { id: b.dataset.open });
+}
+
+/** Five little bars, `n` of them full. */
+const meter = (n, cls = "") => `<span class="meter ${cls}" role="img" aria-label="${n} of 5">${[1, 2, 3, 4, 5].map((i) => `<i class="${i <= n ? "on" : ""}"></i>`).join("")}</span>`;
+const size = (b) => (b >= 1e9 ? `${(b / 1e9).toFixed(1)} GB` : mb(b));
+const sizeBars = (b) => (b < 300e6 ? 1 : b < 500e6 ? 2 : b < 700e6 ? 3 : b < 1e9 ? 4 : 5);
+
+/** Settings → Model: the models to pick from, for the pass after the call or the live draft, downloaded here when
+ *  asked. Refreshed while open (a download moves). */
+async function modelsPage() {
+  const [v, c] = await Promise.all([invoke("models"), invoke("get_config")]);
+  const key = JSON.stringify([v, modelSlot, c.live, deleting]);
+  if (key === modelsKey) return;
+  modelsKey = key;
+  const current = modelSlot === "final" ? v.asr_final : v.asr_live;
+  const other = modelSlot === "final" ? v.asr_live : v.asr_final;
+  const usedByOther = (id) => id === other && (modelSlot === "live" || c.live);
+  const action = (m) => {
+    if (m.progress) {
+      const [done, total] = m.progress;
+      return `<span class="muted small">${total ? Math.round((done / total) * 100) : 0}%</span><button class="icon" data-cancel="${m.id}" title="Stop the download" aria-label="Stop the download">✕</button>`;
+    }
+    if (!m.installed) return `<button class="btn ghost sm" data-get="${m.id}">Download</button>`;
+    if (m.id === current) return `<span class="inuse">In use</span>`;
+    if (usedByOther(m.id)) return `<span class="muted small">${modelSlot === "final" ? "Live" : "After the call"}</span>`;
+    return deleting === m.id
+      ? `<button class="btn sm danger" data-del="${m.id}">Delete</button>`
+      : `<button class="icon" data-del="${m.id}" title="Delete from this Mac" aria-label="Delete from this Mac">🗑</button>`;
+  };
+  $view.innerHTML = `
+    <div class="seg" role="tablist">
+      <button role="tab" data-slot="final" aria-selected="${modelSlot === "final"}">After the call</button>
+      <button role="tab" data-slot="live" aria-selected="${modelSlot === "live"}">Live draft</button>
+    </div>
+    <p class="muted small" style="margin:0 4px 10px">${modelSlot === "final"
+      ? "The transcript that stays. A slower model makes you wait longer after hanging up."
+      : c.live ? "What the portal shows while the call goes on. A fast one leaves the Mac to the call." : "The live transcript is off (Settings → Live transcript)."}</p>
+    <div class="group">${v.models.map((m) => `
+      <label class="model">
+        <input type="radio" name="model" value="${m.id}" ${m.id === current ? "checked" : ""} ${m.installed ? "" : "disabled"}>
+        <span class="label"><b>${esc(m.name)}</b><span>${esc(m.about)}</span></span>
+        <span class="act">${action(m)}</span>
+        <span class="meters"><span>Speed</span>${meter(m.speed)}<span></span><span>Size</span>${meter(sizeBars(m.size), "soft")}<span>${size(m.size)}</span></span>
+        ${m.progress ? `<span class="bar thin"><i style="width:${m.progress[1] ? (m.progress[0] / m.progress[1]) * 100 : 0}%"></i></span>` : ""}
+        ${m.error ? `<span class="error small">${esc(m.error)}</span>` : ""}
+      </label>`).join("")}
+    </div>
+    <p class="group-note">Models run on this Mac and are downloaded once. Speed depends on your Mac.</p>
+    <p id="err" class="error" style="margin-top:8px"></p>`;
+  const fail = (e) => { document.getElementById("err").textContent = e; };
+  const act = async (cmd, args) => { try { await invoke(cmd, args); modelsKey = ""; await modelsPage(); } catch (e) { fail(e); } };
+  for (const b of $view.querySelectorAll("[data-slot]")) b.onclick = () => { modelSlot = b.dataset.slot; deleting = null; modelsKey = ""; modelsPage(); };
+  for (const r of $view.querySelectorAll("input[name=model]")) r.onchange = () => act("use_model", { slot: modelSlot, model: r.value });
+  for (const b of $view.querySelectorAll("[data-get]")) b.onclick = (e) => { e.preventDefault(); act("download_model", { model: b.dataset.get }); };
+  for (const b of $view.querySelectorAll("[data-cancel]")) b.onclick = (e) => { e.preventDefault(); act("cancel_model_download", { model: b.dataset.cancel }); };
+  for (const b of $view.querySelectorAll("[data-del]")) b.onclick = (e) => {
+    e.preventDefault();
+    const id = b.dataset.del;
+    if (deleting === id) { deleting = null; act("delete_model", { model: id }); }
+    else { deleting = id; modelsKey = ""; modelsPage(); }
+  };
 }
 
 /** The meeting's name inside a browser window's title ("Meet - Weekly sync - Camera and microphone recording - Google
@@ -298,6 +368,7 @@ function render(s) {
 
 async function tick(force) {
   if (showPerms) { header({ title: "Permissions", back: "Settings", onBack: toSettings }); await permissionsPage(); return; }
+  if (showModels) { header({ title: "Model", back: "Settings", onBack: toSettings }); await modelsPage().catch((e) => { $view.textContent = String(e); }); return; }
   if (showSettings) { header({ title: "Settings", back: "Back", onBack: toMain }); if (force) settings(); return; }
   header(null);
   const s = await invoke("status");
@@ -356,7 +427,7 @@ invoke("flavor").then((f) => {
   document.getElementById("top").dataset.key = "";
   tick(true);
 });
-window.__TAURI__.event.listen("settings", () => { showSettings = true; showPerms = false; tick(true); });
+window.__TAURI__.event.listen("settings", () => { showSettings = true; showPerms = false; showModels = false; tick(true); });
 tick(true);
 setInterval(() => tick(false), 700);
 version();

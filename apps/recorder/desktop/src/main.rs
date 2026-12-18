@@ -30,6 +30,11 @@ struct Muted {
 }
 
 #[derive(Deserialize)]
+struct Model {
+    model: String,
+}
+
+#[derive(Deserialize)]
 struct Perm {
     permission: recordem_desktop::Permission,
 }
@@ -81,6 +86,13 @@ async fn handle(engine: &Engine, cmd: &str, p: Value) -> anyhow::Result<Value> {
             engine.download_models();
             Value::Null
         }
+        "listModels" => serde_json::to_value(engine.list_models())?,
+        "downloadModel" => engine.download_model(&params::<Model>(p)?.model).map(|_| Value::Null)?,
+        "cancelModelDownload" => {
+            engine.cancel_model_download(&params::<Model>(p)?.model);
+            Value::Null
+        }
+        "deleteModel" => engine.delete_model(&params::<Model>(p)?.model).map(|_| Value::Null)?,
         "pending" => serde_json::to_value(engine.pending())?,
         // Answered right away; the engine exits once the recording going on is processed (quit).
         "shutdown" => Value::Null,

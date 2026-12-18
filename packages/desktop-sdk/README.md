@@ -48,7 +48,8 @@ accessibility permissions as your app). Your Info.plist needs `NSMicrophoneUsage
 | Method | |
 | --- | --- |
 | `init({ apiUrl, dataDir, languages?, live?, micDevice?, … })` | starts the engine; resolves `{ modelsReady, pending }` |
-| `downloadModels()` | the speech models, once (~575 MB); progress as `model-download` |
+| `downloadModels()` | the speech models `asrLive` and `asrFinal` pick, once (~575 MB by default); progress as `model-download` |
+| `listModels()`, `downloadModel(id)`, `cancelModelDownload(id)`, `deleteModel(id)` | the models to pick from (Whisper and Parakeet, with size and a speed from 1 to 5) |
 | `startRecording({ windowId, uploadToken })` | resolves the recording id |
 | `startRecording({ windowId, recordingId })`, then `setUploadToken({ recordingId, uploadToken })` | start before your backend answers |
 | `stopRecording`, `pauseRecording`, `resumeRecording` (`{ windowId }`) | |

@@ -79,7 +79,8 @@ pub struct Settings {
     /// Extra words for speech recognition, one per line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vocabulary: Option<String>,
-    /// Speech recognition while the call goes on and after it: "whisper", "parakeet", "parakeet:ultra".
+    /// Speech recognition while the call goes on and after it: a model's id from `listModels` ("whisper",
+    /// "parakeet", "parakeet:ultra"…). It has to be downloaded (`downloadModel`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asr_live: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -117,6 +118,21 @@ pub struct Ready {
     pub models_ready: bool,
     /// Recordings not sent yet (see `pending`).
     pub pending: Vec<Pending>,
+}
+
+/// A speech model a person can pick (`listModels`): its `id` is what `asrLive` / `asrFinal` take.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelInfo {
+    pub id: String,
+    pub name: String,
+    /// Its languages, then what it is good for ("25 European languages. Fast, a good pick overall").
+    pub about: String,
+    /// Bytes on disk, about.
+    pub size: u64,
+    /// 1 (slowest) to 5 (fastest) on an Apple Silicon Mac.
+    pub speed: u8,
+    pub installed: bool,
 }
 
 /// A recording not sent yet: waiting for a token (`setUploadToken`), or one that failed and is retried.
@@ -231,8 +247,10 @@ pub enum Event {
     PermissionStatus { permission: Permission, status: PermissionStatus },
     /// The recording's mic is silence (`setMuted`, or the call's own mute button).
     MuteStatus { window: Window, muted: bool },
-    /// `downloadModels`: bytes so far; `ready` once done.
+    /// `downloadModels` (no `model`) or `downloadModel` (that model's id): bytes so far; `ready` once done.
     ModelDownload {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
         done: u64,
         total: u64,
         ready: bool,
