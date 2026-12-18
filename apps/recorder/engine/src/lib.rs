@@ -121,6 +121,8 @@ struct State {
     started: AtomicBool,
     /// Recordings started and not yet through `process` (the gap between the two is covered too).
     active: AtomicU64,
+    /// Models downloading now (`download_model`), to cancel them.
+    downloads: Mutex<HashMap<String, CancellationToken>>,
 }
 
 /// The engine. Cheap to clone; all clones are the same engine. Its methods need a tokio runtime.
@@ -198,6 +200,7 @@ impl Engine {
             queue: tokio::sync::Mutex::new(()),
             started: AtomicBool::new(false),
             active: AtomicU64::new(0),
+            downloads: Mutex::new(HashMap::new()),
         }))
     }
 
@@ -762,15 +765,75 @@ impl Engine {
                 tokio::spawn(async move {
                     loop {
                         tokio::time::sleep(Duration::from_millis(500)).await;
-                        e.emit(Event::ModelDownload { done: done.load(Ordering::Relaxed), total, ready: false, error: None });
+                        e.emit(Event::ModelDownload { model: None, done: done.load(Ordering::Relaxed), total, ready: false, error: None });
                     }
                 })
             };
             let r = models::download(done.clone()).await;
             ticker.abort();
             let error = r.err().map(|e| e.to_string());
-            e.emit(Event::ModelDownload { done: done.load(Ordering::Relaxed), total, ready: error.is_none(), error });
+            e.emit(Event::ModelDownload { model: None, done: done.load(Ordering::Relaxed), total, ready: error.is_none(), error });
         });
+    }
+
+    /// The models a person can pick, and which are here.
+    pub fn list_models(&self) -> Vec<recordem_desktop::ModelInfo> {
+        models::CATALOG
+            .iter()
+            .map(|m| recordem_desktop::ModelInfo {
+                id: m.id.into(),
+                name: m.name.into(),
+                about: m.about.into(),
+                size: m.size,
+                speed: m.speed,
+                installed: models::installed(m),
+            })
+            .collect()
+    }
+
+    /// Downloads one model of the list, telling the host how far along it is (`model-download` with its id).
+    pub fn download_model(&self, id: &str) -> anyhow::Result<()> {
+        let m = models::find(id).ok_or_else(|| anyhow::anyhow!("unknown model {id:?}"))?;
+        let cancel = CancellationToken::new();
+        {
+            let mut downloads = self.0.downloads.lock().unwrap();
+            if downloads.contains_key(m.id) {
+                return Ok(());
+            }
+            downloads.insert(m.id.into(), cancel.clone());
+        }
+        let e = self.clone();
+        self.0.rt.spawn(async move {
+            let model = Some(m.id.to_string());
+            let (done, total) = (Arc::new(AtomicU64::new(0)), m.size);
+            let ticker = {
+                let (e, done, model) = (e.clone(), done.clone(), model.clone());
+                tokio::spawn(async move {
+                    loop {
+                        tokio::time::sleep(Duration::from_millis(500)).await;
+                        e.emit(Event::ModelDownload { model: model.clone(), done: done.load(Ordering::Relaxed), total, ready: false, error: None });
+                    }
+                })
+            };
+            let r = models::download_one(m, done.clone(), cancel).await;
+            ticker.abort();
+            e.0.downloads.lock().unwrap().remove(m.id);
+            let error = r.err().map(|e| e.to_string());
+            e.emit(Event::ModelDownload { model, done: done.load(Ordering::Relaxed), total, ready: error.is_none(), error });
+        });
+        Ok(())
+    }
+
+    pub fn cancel_model_download(&self, id: &str) {
+        if let Some(c) = models::find(id).and_then(|m| self.0.downloads.lock().unwrap().get(m.id).cloned()) {
+            c.cancel();
+        }
+    }
+
+    pub fn delete_model(&self, id: &str) -> anyhow::Result<()> {
+        let m = models::find(id).ok_or_else(|| anyhow::anyhow!("unknown model {id:?}"))?;
+        anyhow::ensure!(!self.0.downloads.lock().unwrap().contains_key(m.id), "{} is downloading", m.name);
+        models::delete(m)
     }
 
     /// Stops the recording going on, and waits for it and every recording in line to be processed.

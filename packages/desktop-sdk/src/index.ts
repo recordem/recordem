@@ -15,7 +15,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import {
   PROTOCOL, type EventType, type Events, type InitConfig, type Permission, type PermissionItem, type PendingRecording, type Ready,
-  type StartRecording,
+  type ModelInfo, type StartRecording,
 } from "./protocol";
 
 export * from "./protocol";
@@ -229,6 +229,26 @@ export class DesktopSdk {
   /** Downloads the speech models (~575 MB, once); progress comes as `model-download` events. */
   async downloadModels(): Promise<void> {
     await this.#call("downloadModels");
+  }
+
+  /** The speech models to pick from, and which are downloaded. */
+  async listModels(): Promise<ModelInfo[]> {
+    return this.#call<ModelInfo[]>("listModels");
+  }
+
+  /** Downloads one model; progress comes as `model-download` events with its id. */
+  async downloadModel(model: string): Promise<void> {
+    await this.#call("downloadModel", { model });
+  }
+
+  /** Stops a `downloadModel`: it ends with a `model-download` event whose error is "cancelled". */
+  async cancelModelDownload(model: string): Promise<void> {
+    await this.#call("cancelModelDownload", { model });
+  }
+
+  /** Deletes a downloaded model; one `asrLive` or `asrFinal` picks can't be. */
+  async deleteModel(model: string): Promise<void> {
+    await this.#call("deleteModel", { model });
   }
 
   async pending(): Promise<PendingRecording[]> {

@@ -1,7 +1,10 @@
 // The recorder's Parakeet engine, as a long-running helper: the models load once, then turns come and go over
 // stdin/stdout.
 //
-//   recordem-parakeet --model v3|ultra|redux --models <dir>
+//   recordem-parakeet --model v2|v3|ultra|redux --models <dir> [--check | --download]
+//
+// --check writes {"installed": true|false} and exits. --download fetches the model, writing {"progress": 0.42} lines
+// and then {"ready": true}, and exits without loading it.
 //
 // Once loaded it writes one line: {"ready": true, "model": "v3"}. Then, per turn, it reads a header line
 // {"samples": N, "language": "pt"} followed by N little-endian Float32 samples (16 kHz mono), and writes one line:
@@ -27,12 +30,15 @@ struct Reply: Encodable {
     var text: String? = nil
     var words: [Word]? = nil
     var error: String? = nil
+    var installed: Bool? = nil
+    var progress: Double? = nil
 }
 
 func send(_ r: Reply) {
-    let data = (try? JSONEncoder().encode(r)) ?? Data("{\"error\":\"encode\"}".utf8)
+    // One write per line: download progress comes from other threads.
+    var data = (try? JSONEncoder().encode(r)) ?? Data("{\"error\":\"encode\"}".utf8)
+    data.append(0x0A)
     FileHandle.standardOutput.write(data)
-    FileHandle.standardOutput.write(Data("\n".utf8))
 }
 
 func fail(_ message: String) -> Never {
@@ -64,8 +70,11 @@ func readLine() -> String? {
 var args = CommandLine.arguments.dropFirst()
 var modelName = "v3"
 var modelsDir: URL? = nil
+var mode = "run"
 while let a = args.popFirst() {
     switch a {
+    case "--check": mode = "check"
+    case "--download": mode = "download"
     case "--model": modelName = args.popFirst() ?? modelName
     case "--models": modelsDir = args.popFirst().map { URL(fileURLWithPath: $0, isDirectory: true) }
     default: fail("unknown argument \(a)")
@@ -73,10 +82,28 @@ while let a = args.popFirst() {
 }
 let version: AsrModelVersion
 switch modelName {
+case "v2": version = .v2
 case "v3": version = .v3
 case "ultra": version = .ultra
 case "redux": version = .redux
 default: fail("unknown model \(modelName)")
+}
+
+if mode == "check" {
+    let dir = modelsDir ?? AsrModels.defaultCacheDirectory(for: version)
+    send(Reply(installed: AsrModels.modelsExist(at: dir, version: version)))
+    exit(0)
+}
+if mode == "download" {
+    do {
+        _ = try await AsrModels.download(to: modelsDir, version: version) { p in
+            send(Reply(progress: p.fractionCompleted))
+        }
+    } catch {
+        fail("downloading \(modelName): \(error)")
+    }
+    send(Reply(ready: true, model: modelName))
+    exit(0)
 }
 
 let models: AsrModels

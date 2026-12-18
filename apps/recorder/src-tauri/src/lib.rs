@@ -130,6 +130,9 @@ struct AppState {
     engine: OnceLock<Client>,
     model_bytes: AtomicU64,
     models_ready: AtomicBool,
+    /// Settings → Model: the downloads going on (bytes done, total), and the last one that failed.
+    downloads: Mutex<HashMap<String, (u64, u64)>>,
+    download_error: Mutex<Option<(String, String)>>,
     perms: Mutex<Vec<PermissionItem>>,
     /// The recording's mic is silence while on (the toggle, or the call's own button); off when a recording starts.
     muted: Arc<AtomicBool>,
@@ -702,6 +705,98 @@ fn save_config(app: AppHandle, input: ConfigInput) -> Result<(), String> {
     Ok(())
 }
 
+/// A row of Settings → Model.
+#[derive(Serialize)]
+struct ModelRow {
+    #[serde(flatten)]
+    info: recordem_desktop::ModelInfo,
+    /// Downloading: bytes so far, of how many.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    progress: Option<(u64, u64)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+#[derive(Serialize)]
+struct ModelsView {
+    models: Vec<ModelRow>,
+    asr_final: String,
+    asr_live: String,
+}
+
+#[tauri::command]
+async fn models(app: AppHandle) -> Result<ModelsView, String> {
+    let list = engine(&app)?.list_models().map_err(|e| e.to_string())?;
+    let st = app.state::<Shared>();
+    let downloads = st.downloads.lock().unwrap().clone();
+    let failed = st.download_error.lock().unwrap().clone();
+    let c = config::load();
+    // Settings written before there was a list: "parakeet:v3" is "parakeet".
+    let id = |s: &str| if s == "parakeet:v3" { "parakeet".to_string() } else { s.to_string() };
+    Ok(ModelsView {
+        models: list
+            .into_iter()
+            .map(|info| ModelRow {
+                progress: downloads.get(&info.id).copied(),
+                error: failed.as_ref().filter(|(m, _)| *m == info.id).map(|(_, e)| e.clone()),
+                info,
+            })
+            .collect(),
+        asr_final: id(&c.asr_final),
+        asr_live: id(&c.asr_live),
+    })
+}
+
+/// What a failed model download says on screen: the engine's error (a URL, an NSError of 15 lines) goes to the log.
+fn download_failure(error: &str) -> &'static str {
+    let e = error.to_lowercase();
+    if e.contains("no space") || e.contains("disk full") || e.contains("os error 28") {
+        "Couldn't download: not enough space on this Mac."
+    } else {
+        "Couldn't download. Check your connection and try again."
+    }
+}
+
+#[tauri::command]
+fn download_model(app: AppHandle, model: String) -> Result<(), String> {
+    let st = app.state::<Shared>();
+    *st.download_error.lock().unwrap() = None;
+    st.downloads.lock().unwrap().insert(model.clone(), (0, 0));
+    engine(&app)?.download_model(&model).map_err(|e| {
+        st.downloads.lock().unwrap().remove(&model);
+        e.to_string()
+    })
+}
+
+#[tauri::command]
+fn cancel_model_download(app: AppHandle, model: String) -> Result<(), String> {
+    engine(&app)?.cancel_model_download(&model).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+fn delete_model(app: AppHandle, model: String) -> Result<(), String> {
+    engine(&app)?.delete_model(&model).map_err(|e| e.to_string())
+}
+
+/// Picks the model for the pass after the call (`slot` "final") or the live draft ("live"). It has to be downloaded.
+#[tauri::command]
+fn use_model(app: AppHandle, slot: String, model: String) -> Result<(), String> {
+    let list = engine(&app)?.list_models().map_err(|e| e.to_string())?;
+    let m = list.iter().find(|m| m.id == model).ok_or_else(|| format!("unknown model {model}"))?;
+    if !m.installed {
+        return Err(format!("{} isn't downloaded yet", m.name));
+    }
+    let mut c = config::load();
+    match slot.as_str() {
+        "final" => c.asr_final = model,
+        "live" => c.asr_live = model,
+        _ => return Err(format!("unknown slot {slot}")),
+    }
+    config::save(&c).map_err(|e| e.to_string())?;
+    configure_engine(&app, &c);
+    Ok(())
+}
+
 #[tauri::command]
 async fn download_models(app: AppHandle) -> Result<(), String> {
     app.state::<Shared>().model_bytes.store(0, Ordering::Relaxed);
@@ -993,7 +1088,20 @@ fn on_event(app: &AppHandle, e: Event) {
         }
         Event::UploadStatus { recording_id, status, progress, error } => on_upload(app, recording_id, status, progress, error),
         Event::MuteStatus { muted, .. } => show_muted(app, muted),
-        Event::ModelDownload { done, ready, error, total } => {
+        Event::ModelDownload { model: Some(model), done, ready, error, total } => {
+            let st = app.state::<Shared>();
+            if ready || error.is_some() {
+                st.downloads.lock().unwrap().remove(&model);
+                // Cancelled is what they asked for, not a failure.
+                *st.download_error.lock().unwrap() = error.filter(|e| e != "cancelled").map(|e| {
+                    eprintln!("downloading {model}: {e}");
+                    (model, download_failure(&e).to_string())
+                });
+            } else {
+                st.downloads.lock().unwrap().insert(model, (done, total));
+            }
+        }
+        Event::ModelDownload { model: None, done, ready, error, total } => {
             let st = app.state::<Shared>();
             st.model_bytes.store(done, Ordering::Relaxed);
             if ready {
@@ -1317,7 +1425,7 @@ pub fn run() {
                 let _ = w.hide();
             }
         })
-        .invoke_handler(tauri::generate_handler![status, flavor, app_icon, get_config, save_config, login, logout, download_models, lookup, start, stop, toggle_mute, toggle_pause, dismiss, show_main, open, open_portal, open_live, version, install_update, later, request_permission, open_permission, permission_list, finish_onboarding])
+        .invoke_handler(tauri::generate_handler![status, flavor, app_icon, get_config, save_config, login, logout, download_models, models, download_model, cancel_model_download, delete_model, use_model, lookup, start, stop, toggle_mute, toggle_pause, dismiss, show_main, open, open_portal, open_live, version, install_update, later, request_permission, open_permission, permission_list, finish_onboarding])
         .run(tauri::generate_context!())
         .expect("error while running the recorder");
 }

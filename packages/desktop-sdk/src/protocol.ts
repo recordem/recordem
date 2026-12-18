@@ -29,7 +29,8 @@ export type InitConfig = {
   languages?: string;
   /** Extra words for speech recognition, one per line. */
   vocabulary?: string;
-  /** Speech recognition while the call goes on and after it: "whisper" (default), "parakeet", "parakeet:ultra". */
+  /** Speech recognition while the call goes on and after it: a model's id from `listModels` ("whisper", the default;
+   *  "parakeet", "parakeet:ultra"…). It has to be downloaded first (`downloadModel`). */
   asrLive?: string;
   asrFinal?: string;
   /** Transcribe while the call goes on (`realtime-event`); default true. */
@@ -58,6 +59,19 @@ export type PendingRecording = {
   needsToken: boolean;
   /** What the host gave `startRecording`. */
   metadata?: unknown;
+};
+
+/** A speech model to pick (`listModels`): its `id` is what `asrLive` / `asrFinal` take. */
+export type ModelInfo = {
+  id: string;
+  name: string;
+  /** Its languages, then what it is good for. */
+  about: string;
+  /** Bytes on disk, about. */
+  size: number;
+  /** 1 (slowest) to 5 (fastest) on an Apple Silicon Mac. */
+  speed: number;
+  installed: boolean;
 };
 
 export type Ready = { protocol: number; version: string; modelsReady: boolean; pending: PendingRecording[] };
@@ -110,7 +124,8 @@ export type Events = {
   "realtime-event": { window: RecordemWindow; recordingId: string; event: "transcript.data" | "participants.update" | "speaker.on"; data: any };
   "permission-status": { permission: Permission; status: PermissionStatus };
   "mute-status": { window: RecordemWindow; muted: boolean };
-  "model-download": { done: number; total: number; ready: boolean; error?: string };
+  /** `downloadModels` (no `model`) or `downloadModel` (that model's id). */
+  "model-download": { model?: string; done: number; total: number; ready: boolean; error?: string };
   error: { type: string; message: string };
   log: { level: string; message: string };
   /** The engine stopped: `shutdown()`, or it exited (then it is started again with the same `init`). */
