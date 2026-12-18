@@ -1052,10 +1052,12 @@ fn on_named(app: &AppHandle, window: Window) {
     }
 }
 
-/// A call the engine noticed: "Record this call?", unless something else is on screen.
+/// A call the engine noticed: "Record this call?", unless another call is being asked about or recorded. The engine
+/// says it once per call, so it isn't dropped while the last one is still transcribing or sending (it ends on "sent"
+/// with the new call unasked): `on_upload` leaves the prompt on screen and only notifies.
 fn on_call(app: &AppHandle, window: Window) {
     let st = app.state::<Shared>();
-    if !matches!(st.inner.lock().unwrap().phase, None | Some(Phase::Idle) | Some(Phase::Done { .. })) {
+    if matches!(st.inner.lock().unwrap().phase, Some(Phase::Detected { .. } | Phase::Recording { .. })) {
         return;
     }
     let cfg = config::load();

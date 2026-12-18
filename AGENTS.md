@@ -64,6 +64,10 @@ with any email. Calls come from the recorder: on a signed-in page, `playwright-c
 "Hi"], ["me", "Hello"]] })'` sends one (`e2e/recorder.js`, already in every page; `live: true` leaves it going on). `life()` sends 90 days of
 meetings and says what the calendar should count; reload to see it. Notes come from fixed answers (`e2e/llm.ts`).
 
+**The recorder** builds only on macOS (`mac push`, then `mac run`): `cd apps/recorder && cargo +1.94.1 check -p recordem-recorder`. Newer Rust
+breaks tauri-build's sidecar copy ("Operation not permitted"); empty executable `src-tauri/binaries/<name>-aarch64-apple-darwin` stubs are
+enough for a check.
+
 ## License
 
 Server apps AGPL-3.0; `apps/recorder` and `packages/*` MIT. See [LICENSING.md](LICENSING.md).
