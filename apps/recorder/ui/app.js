@@ -247,7 +247,8 @@ async function modelsPage() {
   modelsKey = key;
   const current = modelSlot === "final" ? v.asr_final : v.asr_live;
   const other = modelSlot === "final" ? v.asr_live : v.asr_final;
-  const usedByOther = (id) => id === other && (modelSlot === "live" || c.live);
+  // The other tab's model stays even with the live transcript off: the engine keeps it ready, and won't delete it.
+  const usedByOther = (id) => id === other;
   const action = (m) => {
     if (m.progress) {
       const [done, total] = m.progress;
@@ -278,9 +279,7 @@ async function modelsPage() {
         ${m.error ? `<span class="error small">${esc(m.error)}</span>` : ""}
       </label>`).join("")}
     </div>
-    <p class="group-note">Models run on this Mac and are downloaded once. Speed depends on your Mac.</p>
-    <p id="err" class="error" style="margin-top:8px"></p>`;
-  const fail = (e) => { document.getElementById("err").textContent = e; };
+    <p class="group-note">Models run on this Mac and are downloaded once. Speed depends on your Mac.</p>`;
   const act = async (cmd, args) => { try { await invoke(cmd, args); modelsKey = ""; await modelsPage(); } catch (e) { fail(e); } };
   for (const b of $view.querySelectorAll("[data-slot]")) b.onclick = () => { modelSlot = b.dataset.slot; deleting = null; modelsKey = ""; modelsPage(); };
   for (const r of $view.querySelectorAll("input[name=model]")) r.onchange = () => act("use_model", { slot: modelSlot, model: r.value });

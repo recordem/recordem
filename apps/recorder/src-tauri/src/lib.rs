@@ -747,6 +747,16 @@ async fn models(app: AppHandle) -> Result<ModelsView, String> {
     })
 }
 
+/// What a failed model download says on screen: the engine's error (a URL, an NSError of 15 lines) goes to the log.
+fn download_failure(error: &str) -> &'static str {
+    let e = error.to_lowercase();
+    if e.contains("no space") || e.contains("disk full") || e.contains("os error 28") {
+        "Couldn't download: not enough space on this Mac."
+    } else {
+        "Couldn't download. Check your connection and try again."
+    }
+}
+
 #[tauri::command]
 fn download_model(app: AppHandle, model: String) -> Result<(), String> {
     let st = app.state::<Shared>();
@@ -1083,7 +1093,10 @@ fn on_event(app: &AppHandle, e: Event) {
             if ready || error.is_some() {
                 st.downloads.lock().unwrap().remove(&model);
                 // Cancelled is what they asked for, not a failure.
-                *st.download_error.lock().unwrap() = error.filter(|e| e != "cancelled").map(|e| (model, e));
+                *st.download_error.lock().unwrap() = error.filter(|e| e != "cancelled").map(|e| {
+                    eprintln!("downloading {model}: {e}");
+                    (model, download_failure(&e).to_string())
+                });
             } else {
                 st.downloads.lock().unwrap().insert(model, (done, total));
             }
