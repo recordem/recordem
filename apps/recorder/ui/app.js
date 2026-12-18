@@ -16,8 +16,17 @@ const clock = (from) => {
   const s = Math.max(0, Math.floor((Date.now() - new Date(from).getTime()) / 1000));
   return [Math.floor(s / 3600), Math.floor(s / 60) % 60, s % 60].map((n) => String(n).padStart(2, "0")).join(":");
 };
+// alert() and confirm() show nothing in this webview (wry gives WKWebView no JS panels; confirm() returns false), so
+// errors go in a line under the view and a risky button asks for a second click instead.
+let oops;
+const fail = (e) => {
+  const $e = document.getElementById("oops");
+  $e.textContent = String(e);
+  clearTimeout(oops);
+  oops = setTimeout(() => { $e.textContent = ""; }, 8000);
+};
 const run = async (cmd, args) => {
-  try { await invoke(cmd, args); } catch (e) { alert(e); }
+  try { await invoke(cmd, args); } catch (e) { fail(e); }
   tick(true);
 };
 
@@ -149,8 +158,18 @@ async function settings(first) {
     b.setAttribute("aria-pressed", String(!on));
     save();
   };
-  document.getElementById("logout").onclick = async () => {
-    if (confirm("Sign out on this Mac?")) { await invoke("logout"); showSettings = false; tick(true); }
+  // Two clicks: the first turns the button into "Sign out of this Mac?", the second signs out.
+  const $out = document.getElementById("logout");
+  $out.onclick = async () => {
+    if (!$out.dataset.armed) {
+      $out.dataset.armed = "1";
+      $out.className = "btn sm rec";
+      $out.textContent = "Sign out of this Mac?";
+      setTimeout(() => { if (!$out.isConnected) return; delete $out.dataset.armed; $out.className = "btn ghost sm"; $out.textContent = "Sign out"; }, 4000);
+      return;
+    }
+    $out.disabled = true;
+    try { await invoke("logout"); showSettings = false; tick(true); } catch (e) { $out.disabled = false; fail(e); }
   };
   document.getElementById("perms").onclick = () => { showSettings = false; showPerms = true; permsKey = ""; tick(true); };
 }
@@ -199,7 +218,7 @@ async function permissionsPage() {
 function bindPerms() {
   for (const b of $view.querySelectorAll("[data-perm]")) b.onclick = async () => {
     b.disabled = true;
-    try { await invoke("request_permission", { id: b.dataset.perm }); } catch (e) { alert(e); }
+    try { await invoke("request_permission", { id: b.dataset.perm }); } catch (e) { fail(e); }
     permsKey = ""; tick(true);
   };
   for (const b of $view.querySelectorAll("[data-open]")) b.onclick = () => invoke("open_permission", { id: b.dataset.open });

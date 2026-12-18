@@ -126,3 +126,5 @@ label.opt input { margin-top: 3px; accent-color: var(--ink); }
 details summary { cursor: pointer; list-style: none; }
 details summary::-webkit-details-marker { display: none; }
 .item .label b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#oops { margin: 0 16px 6px; }
+#oops:empty { display: none; }
