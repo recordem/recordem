@@ -1,0 +1,147 @@
+import type { Content } from "./types";
+
+export const content: Content = {
+  meta: {
+    title: "Recordem: meeting notes without a bot",
+    description: "Recordem records your calls on your Mac and writes the summary, the action items and a transcript with names. No bot joins. Open source, free for one person.",
+    ogAlt: "You take the call. Recordem takes the notes. Next to it, the notes of a meeting.",
+    ogLine: "No bot in the call. Open source. Free for one person.",
+    jsonLd: "Meeting recorder for macOS: records calls without a bot, transcribes them on the Mac, and writes a summary and action items. Open source, with an API, a CLI, an MCP server and SDKs.",
+    offer: "Free for one person and for self-hosting",
+  },
+  skip: "Skip to content",
+  home: "Recordem, home",
+  nav: { label: "Main", developers: "Developers", pricing: "Pricing" },
+  openApp: "Open app",
+
+  headline: ["You take the call.", "Recordem takes the notes."],
+  lede: "Recordem records your meetings on your Mac, with no bot in the call. When it ends you get a summary, the action items and a transcript with names. You can search it all, and so can your agents.",
+  seeMeeting: "See a meeting",
+  fine: "Free for one person. Open source. Apple silicon, macOS 14.4 or later.",
+
+  record: {
+    title: "Four people on the call. Four names on the list.",
+    text: "When a call starts in Google Meet, Zoom or Webex, a card asks if you want to record it. Recordem listens from your Mac, so no bot has to join, and it stops by itself when the call ends.",
+    screen: "A call window with four people, and Recordem's card asking whether to record",
+    clock: "1:15 PM",
+  },
+  notes: {
+    title: "Hang up and read the notes.",
+    text: "They say what was decided, who does what and which topics came up, in the language you spoke on the call. A card tells you when they're ready.",
+    share: "Send them as a link, and whoever opens it can read them without an account.",
+    screen: "The notes of a meeting: summary, action items and topics",
+    example: {
+      title: "Weekly sync",
+      when: "Wednesday, December 16, 30 min",
+      summary: "Setup goes from five steps to three. Carla tries it with two customers before it reaches everyone.",
+      actions: [
+        { who: "Ana", what: "redraw the second step by Friday" },
+        { who: "Carla", what: "book the two customers for next week" },
+      ],
+      topics: [
+        { title: "Setup in three steps", points: ["Picking a language moves to Settings", "The video goes away"] },
+        { title: "Support on holidays", points: ["Bruno covers the 24th, Ana the 31st"] },
+      ],
+    },
+  },
+  voices: {
+    title: "Who said what, and at what minute.",
+    text: "Your Mac writes the transcript, with names and times. Click a track to hear that moment again. If Recordem can't tell whose voice it is, you put the name in.",
+    screen: "A track for each person on the call, and what they said",
+  },
+  agents: {
+    title: "Ask your agent what you agreed on.",
+    text: "Connect Claude, ChatGPT or Codex once, and they can search your meetings and answer from what was said. You can search them yourself in the browser, too.",
+    connect: "Connect an agent",
+    screen: "An agent answering a question with what was said in a meeting",
+    question: "What did we promise the pilot customers?",
+    searched: "Recordem searched your meetings",
+    answer: "That the export ships on Tuesday on the web and on Wednesday in the app. Carla will tell them on Tuesday afternoon.",
+  },
+  dictation: "The Mac app also takes dictation: hold a shortcut, speak, and the text goes where your cursor is.",
+
+  sample: {
+    title: "Read a whole meeting.",
+    text: "Click a name to read only what that person said. Click a time or a track to go to that moment.",
+    madeUp: "We made up the people and the meeting, and there is no sound on this page. In Recordem, the same click plays the recording.",
+    goTo: "Go to {time}",
+    transcript: "Transcript",
+    meeting: {
+      title: "Launch review",
+      when: "Thursday, December 17, 3 min",
+      summary: "The export ships on Tuesday on the web and on Wednesday in the app, because one test is missing.",
+      actions: [
+        { who: "Bruno", what: "write the release notes tonight" },
+        { who: "Carla", what: "tell the pilot customers on Tuesday afternoon" },
+        { who: "Ana", what: "say by noon if anything slips" },
+      ],
+      topics: [
+        { title: "Release dates", points: ["Web on Tuesday, app on Wednesday", "The test with very large files hasn't run in the app"] },
+        { title: "Pilot customers", points: ["They don't have to do anything", "No time of day promised"] },
+        { title: "Release notes", points: ["Say which formats there are: PDF and CSV for now"] },
+      ],
+    },
+    lines: [
+      "Okay, everyone's here. We have one thing today: when the export goes out.",
+      "So the export ships on Tuesday?",
+      "Tuesday on the web. Wednesday in the app, because one test is missing.",
+      "It's the one with very large files. On the web it passed this morning, with the biggest report we have.",
+      "And in the app?",
+      "It hasn't run there yet. I need one more day with it.",
+      "Do the pilot customers have to do anything on their side?",
+      "No. A button shows up next to the report, and that's it.",
+      "Good, because two of them asked me about it last week.",
+      "So what do we tell them, Tuesday or Wednesday?",
+      "Both. Web on Tuesday, app on Wednesday. Let's not promise a time of day.",
+      "I can tell the pilot customers on Tuesday afternoon.",
+      "Afternoon is better, yes. We turn it on in the morning and watch it for a couple of hours first.",
+      "And who writes the release notes?",
+      "I'll write the release notes tonight.",
+      "Put the file formats in there too. People always ask.",
+      "Sure. PDF and CSV for now.",
+      "If anything slips, I'll say so by noon.",
+      "By noon on Tuesday?",
+      "On Tuesday, yes. If you don't hear from me, it's on.",
+      "Then I'll wait until noon before I write to them.",
+      "That's it, then. Thanks, everyone.",
+      "Thanks. Talk tomorrow.",
+    ],
+  },
+
+  build: {
+    title: "Build on your meetings.",
+    text: "The web app, the command line and the MCP server all use one documented API. Your code gets the same one.",
+    samples: "Code samples",
+    parts: {
+      api: "REST, every route in one OpenAPI file",
+      sdk: "TypeScript, one typed method per route",
+      desktop: "Record calls from your own Mac app",
+      cli: "Search and read meetings in the terminal",
+      mcp: "For any agent that speaks MCP",
+      webhooks: "Your backend hears when a recording is in",
+    },
+    tabs: {
+      backend: { label: "Your backend", note: "Create recordings with an API key, hear back by webhook." },
+      desktop: { label: "Your desktop app", note: "Record your users' calls from Electron or Node. Your API key never leaves your backend." },
+      agent: { label: "Your agent", note: "Search what was said and decided, from any agent." },
+    },
+  },
+  host: {
+    title: "Run it on your own server",
+    text: "It needs Postgres and Redis. You choose the model that writes the notes, local or hosted.",
+    server: "Server",
+    serverLicense: "AGPL-3.0",
+    packages: "Recorder and SDKs",
+    packagesLicense: "MIT, so you can ship them inside your product",
+  },
+
+  pricing: {
+    title: "Free for one person.",
+    text: "Use it on your own at no cost, or run the whole thing on your server.",
+    solo: { name: "Solo", price: "$0", text: "For one person, for as long as you like.", points: ["The Mac recorder", "The web app, with search and notes", "The command line and the MCP server"] },
+    own: { name: "Self-hosted", price: "$0", text: "Everything, on your own server.", points: ["The whole server, open source", "Recordings and transcripts stay with you", "Notes from the model you choose"], button: "View on GitHub" },
+  },
+
+  foot: { label: "Footer", line: "Meeting notes without a bot.", docs: "Docs", license: "License" },
+  suggest: { text: "Recordem is also in English.", go: "Read in English" },
+};
