@@ -1,7 +1,7 @@
 // Code samples with just enough color to read: comments, strings and a handful of keywords.
 import { Fragment, useState } from "react";
 
-const TOKEN = /(\/\/.*$|^\s*#.*$|"[^"\n]*"|`[^`\n]*`|\b(?:import|from|const|await|async|if|export|default)\b)/gm;
+const TOKEN = /((?<!:)\/\/.*$|^\s*#.*$|"[^"\n]*"|`[^`\n]*`|\b(?:import|from|const|await|async|if|export|default)\b)/gm;
 
 function highlight(src: string) {
   return src.split(TOKEN).map((part, i) => {
@@ -13,14 +13,14 @@ function highlight(src: string) {
 }
 
 export function CodeBlock({ code }: { code: string }) {
-  return <pre className="code"><code>{highlight(code)}</code></pre>;
+  return <pre className="code" tabIndex={0}><code>{highlight(code)}</code></pre>;
 }
 
-export function CodeTabs({ tabs }: { tabs: { label: string; note: string; code: string }[] }) {
+export function CodeTabs({ label, tabs }: { label: string; tabs: { label: string; note: string; code: string }[] }) {
   const [at, setAt] = useState(0);
   return (
-    <div className="tabs">
-      <div className="tab-list" role="tablist" aria-label="Code samples">
+    <div className="editor" data-theme="dark">
+      <div className="tab-list" role="tablist" aria-label={label}>
         {tabs.map((tab, i) => (
           <button key={tab.label} role="tab" id={`tab-${i}`} aria-selected={i === at} aria-controls={`panel-${i}`} tabIndex={i === at ? 0 : -1}
             onClick={() => setAt(i)}
