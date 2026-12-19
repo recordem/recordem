@@ -114,8 +114,11 @@ export type Events = {
   /** The call let go of the microphone (and isn't recorded), or its recording stopped after it did. */
   "meeting-closed": { window: RecordemWindow };
   "recording-started": { window: RecordemWindow; recordingId: string };
-  /** `warning`: a channel stayed silent (usually a missing permission). `error`: the capture failed. */
-  "recording-ended": { window: RecordemWindow; recordingId: string; warning?: string; error?: string };
+  /** The audio is closed: another recording may start, while this one's last live lines still come. `recording-ended`
+   * follows. */
+  "capture-ended": { window: RecordemWindow; recordingId: string };
+  /** `warning`: a channel stayed silent (usually a missing permission), `silent` which. `error`: the capture failed. */
+  "recording-ended": { window: RecordemWindow; recordingId: string; warning?: string; silent?: "both" | "microphone" | "system-audio"; error?: string };
   /** Transcribing after the call (progress 0–1000), sending, sent, failed (retried at the next start), or waiting
    * for a token. */
   "upload-status": { recordingId: string; status: UploadStatus; progress?: number; error?: string };

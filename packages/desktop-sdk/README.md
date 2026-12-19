@@ -57,7 +57,8 @@ accessibility permissions as your app). Your Info.plist needs `NSMicrophoneUsage
 | `permissions()`, `requestPermission(p)`, `openPermissionSettings(p)` | `microphone`, `system-audio`, `accessibility`, `automation` |
 | `setMuted(muted)`, `listDevices()`, `pending()`, `configure(…)`, `shutdown()` | |
 
-Events: `meeting-detected`, `meeting-updated`, `meeting-closed`, `recording-started`, `recording-ended`,
+Events: `meeting-detected`, `meeting-updated`, `meeting-closed`, `recording-started`, `capture-ended` (the next
+recording may start), `recording-ended`,
 `upload-status` (`transcribing`, `uploading`, `done`, `failed`, `waiting` for a token), `realtime-event`
 (`transcript.data`, `participants.update`, `speaker.on`), `permission-status`, `mute-status`, `model-download`,
 `error`, `log`, `shutdown`. If the engine exits on its own it is started again with the same `init`.
