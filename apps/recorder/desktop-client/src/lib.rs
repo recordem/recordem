@@ -162,6 +162,18 @@ impl Client {
         self.call("setUploadToken", json!({ "recordingId": recording_id, "uploadToken": upload_token })).map(drop)
     }
 
+    /// Gives recordings without an owner to `owner`, who has to be the one signed in (`Settings::owner`). They then wait
+    /// for a token of theirs. `metadata`, when given, takes the place of what the recordings had: what linked them to
+    /// someone else's things.
+    pub fn claim_recordings(&self, recording_ids: &[String], owner: &str, metadata: Option<&Value>) -> Result<(), Error> {
+        let mut p = json!({ "recordingIds": recording_ids, "owner": owner });
+        // Left out, not null: null is metadata too, and clears what they had.
+        if let Some(m) = metadata {
+            p["metadata"] = m.clone();
+        }
+        self.call("claimRecordings", p).map(drop)
+    }
+
     /// A window to record with no call (in person): returns its id.
     pub fn prepare_desktop_audio_recording(&self) -> Result<String, Error> {
         let r: Value = self.call("prepareDesktopAudioRecording", json!({}))?;
@@ -213,6 +225,25 @@ impl Client {
     /// Deletes a downloaded model; one the settings pick can't be.
     pub fn delete_model(&self, model: &str) -> Result<(), Error> {
         self.call("deleteModel", json!({ "model": model })).map(drop)
+    }
+
+    /// Loads a speech model for dictation and keeps it ready; None lets it go.
+    pub fn prepare_dictation(&self, model: Option<&str>) -> Result<(), Error> {
+        self.call("prepareDictation", json!({ "model": model })).map(drop)
+    }
+
+    /// Listens until `stop_dictation`; level and text come as `dictation` events.
+    pub fn start_dictation(&self, d: &StartDictation) -> Result<(), Error> {
+        self.call("startDictation", serde_json::to_value(d).expect("params")).map(drop)
+    }
+
+    pub fn stop_dictation(&self, id: u64) -> Result<(), Error> {
+        self.call("stopDictation", json!({ "id": id })).map(drop)
+    }
+
+    /// Forgets it: nothing more is said about it.
+    pub fn cancel_dictation(&self, id: u64) -> Result<(), Error> {
+        self.call("cancelDictation", json!({ "id": id })).map(drop)
     }
 
     pub fn pending(&self) -> Result<Vec<Pending>, Error> {

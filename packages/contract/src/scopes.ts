@@ -3,6 +3,7 @@ export const SCOPES = {
   "meetings:read": "List and read meetings",
   "meetings:write": "Create and change meetings and recordings",
   "transcripts:read": "Read transcripts",
+  "meetings:share": "Make and turn off links that show a recording's notes to anyone",
   "audio:read": "Download audio",
   "calendars:read": "Read connected calendars",
   "claims:write": "Claim meetings for an integration",

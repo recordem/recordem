@@ -30,6 +30,21 @@ export async function liveMeetings(db: Db, ids: string[]): Promise<Set<string>> 
   return new Set(rows.map((r) => r.id));
 }
 
+/** Who else was in each of these meetings, by name: listed by the call app, or named in the transcript. */
+export async function meetingPeople(db: Db, ids: string[]): Promise<Map<string, string[]>> {
+  const out = new Map<string, string[]>();
+  if (!ids.length) return out;
+  const rows = await db.select({ id: recordings.meetingId, attendees: recordings.attendees, participants: recordings.participants, speakers: transcripts.speakers })
+    .from(recordings).leftJoin(transcripts, eq(transcripts.recordingId, recordings.id)).where(inArray(recordings.meetingId, ids)).orderBy(asc(recordings.startedAt));
+  for (const r of rows) {
+    const speakers = r.speakers ?? [];
+    const self = new Set([...speakers.filter((s) => s.label === "mic").map((s) => s.name), ...(r.participants?.people ?? []).filter((p) => p.self).map((p) => p.name)]);
+    const others = [...r.attendees, ...speakers.map((s) => s.name)].filter((n) => !self.has(n));
+    out.set(r.id, [...new Set([...(out.get(r.id) ?? []), ...others])]);
+  }
+  return out;
+}
+
 export function mount(app: OpenAPIHono<Env>, db: Db) {
   async function recording(a: Actor, id: string, write = false) {
     const [r] = await db.select().from(recordings).where(and(eq(recordings.id, id), eq(recordings.workspaceId, a.workspace)));
@@ -63,7 +78,7 @@ export function mount(app: OpenAPIHono<Env>, db: Db) {
     const [m] = await db.select().from(meetings).where(and(eq(meetings.id, c.req.valid("param").id), eq(meetings.workspaceId, a.workspace)));
     if (!m) throw notFound("meeting");
     const rs = await db.select().from(recordings).where(eq(recordings.meetingId, m.id)).orderBy(asc(recordings.startedAt));
-    return c.json({ ...meetingView(m, await liveMeetings(db, [m.id])), recordings: await Promise.all(rs.map(full)) }, 200);
+    return c.json({ ...meetingView(m, await liveMeetings(db, [m.id]), await meetingPeople(db, [m.id])), recordings: await Promise.all(rs.map(full)) }, 200);
   });
 
   app.openapi(routes.updateMeeting, async (c) => {
@@ -76,7 +91,7 @@ export function mount(app: OpenAPIHono<Env>, db: Db) {
       : await db.select().from(meetings).where(where);
     if (!m) throw notFound("meeting");
     if (Object.keys(set).length) await publish(a.workspace, { type: "meeting.updated", meeting_id: m.id, recording_id: null, data: {} });
-    return c.json(meetingView(m, await liveMeetings(db, [m.id])), 200);
+    return c.json(meetingView(m, await liveMeetings(db, [m.id]), await meetingPeople(db, [m.id])), 200);
   });
 
   app.openapi(routes.meetingContext, async (c) => {

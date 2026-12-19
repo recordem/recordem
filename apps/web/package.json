@@ -5,11 +5,14 @@
   "license": "AGPL-3.0-only",
   "scripts": {
     "dev": "vite",
-    "build": "vite build", "start": "bun serve.ts",
+    "build": "vite build",
+    "start": "bun serve.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@recordem/i18n": "workspace:*",
     "@recordem/sdk": "workspace:*",
+    "@recordem/ui": "workspace:*",
     "react": "19.3.0",
     "react-dom": "19.3.0"
   },

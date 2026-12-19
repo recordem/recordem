@@ -73,13 +73,17 @@ pub async fn begin() -> anyhow::Result<String> {
     Ok(u.to_string())
 }
 
-fn store(c: &mut Config, t: TokenResponse) -> anyhow::Result<()> {
+fn take(c: &mut Config, t: TokenResponse) {
     c.access_token = t.access_token;
     if let Some(r) = t.refresh_token {
         c.refresh_token = r;
     }
     c.token_expires_at = chrono::Utc::now().timestamp() + t.expires_in.unwrap_or(3600);
-    config::save(c)
+}
+
+/// Still the sign-in a renewal was asked for: its answer is for nobody else, and neither is its refusal.
+fn same_session(now: &Config, asked: &Config) -> bool {
+    !asked.refresh_token.is_empty() && now.refresh_token == asked.refresh_token
 }
 
 /// The browser came back to recordem://oauth?code=…&state=…: trade the code for tokens.
@@ -91,7 +95,7 @@ pub async fn finish(url: &tauri::Url) -> anyhow::Result<()> {
     let (state, verifier) = PENDING.lock().unwrap().take().ok_or_else(|| anyhow::anyhow!("no sign-in in progress"))?;
     anyhow::ensure!(q.get("state") == Some(&state), "a sign-in answer that isn't this app's");
     let code = q.get("code").ok_or_else(|| anyhow::anyhow!("sign-in returned no code"))?;
-    let mut c = config::load();
+    let c = config::load();
     let m = metadata(&c).await?;
     let res = resource(&c);
     let t: TokenResponse = http()
@@ -109,7 +113,7 @@ pub async fn finish(url: &tauri::Url) -> anyhow::Result<()> {
         .error_for_status()?
         .json()
         .await?;
-    store(&mut c, t)
+    config::update(|c| take(c, t)).map(drop)
 }
 
 /// Name and email of who signed in, from the identity provider's userinfo (for the window).
@@ -128,11 +132,13 @@ pub async fn who(c: &Config) -> anyhow::Result<String> {
     })
 }
 
-/// The Bearer for API calls: the access token, refreshed when it's about to expire.
-pub async fn bearer(_c: &Config) -> anyhow::Result<String> {
+/// The Bearer for API calls: the access token, refreshed when it's about to expire. `as_of` is the sign-in the call is
+/// for: when someone else signed in meanwhile there is none, or their token would do it in their name.
+pub async fn bearer(as_of: &Config) -> anyhow::Result<String> {
     let _guard = REFRESH.lock().await;
-    let mut c = config::load(); // another call may have refreshed while we waited
+    let c = config::load(); // another call may have refreshed while we waited
     anyhow::ensure!(!c.refresh_token.is_empty(), "sign in first");
+    anyhow::ensure!(c.person() == as_of.person(), "someone else signed in");
     if c.token_expires_at - 120 > chrono::Utc::now().timestamp() {
         return Ok(c.access_token);
     }
@@ -145,18 +151,41 @@ pub async fn bearer(_c: &Config) -> anyhow::Result<String> {
         .await?;
     if r.status() == reqwest::StatusCode::BAD_REQUEST || r.status() == reqwest::StatusCode::UNAUTHORIZED {
         // Refresh token expired or revoked: sign in again.
-        sign_out(&mut c)?;
+        config::update(|now| if same_session(now, &c) { forget(now) })?;
         anyhow::bail!("the session expired: sign in again");
     }
     let t: TokenResponse = r.error_for_status()?.json().await?;
-    store(&mut c, t)?;
-    Ok(c.access_token)
+    let (mut kept, token) = (false, t.access_token.clone());
+    config::update(|now| {
+        kept = same_session(now, &c);
+        if kept {
+            take(now, t);
+        }
+    })?;
+    anyhow::ensure!(kept, "signed out meanwhile");
+    Ok(token)
 }
 
-pub fn sign_out(c: &mut Config) -> anyhow::Result<()> {
+pub fn sign_out() -> anyhow::Result<()> {
+    config::update(forget).map(drop)
+}
+
+pub fn forget(c: &mut Config) {
     c.access_token.clear();
     c.refresh_token.clear();
     c.token_expires_at = 0;
     c.account.clear();
-    config::save(c)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_renewal_is_only_for_the_session_that_asked() {
+        let with = |r: &str| serde_json::from_value::<Config>(serde_json::json!({ "api_url": "https://a", "refresh_token": r })).unwrap();
+        assert!(same_session(&with("ana-1"), &with("ana-1")));
+        assert!(!same_session(&with(""), &with("ana-1")), "signed out while it was asked: it stays so");
+        assert!(!same_session(&with("bia-1"), &with("ana-1")), "someone else is in: her refusal doesn't sign him out");
+    }
 }

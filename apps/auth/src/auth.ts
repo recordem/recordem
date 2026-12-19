@@ -78,7 +78,7 @@ export const auth = betterAuth({
       create: {
         // A public server limits who may sign up (SIGNUP_ALLOWLIST: emails and/or @domains); unset, anyone may.
         before: async (user) => {
-          if (!signupAllowed(user.email)) throw new APIError("FORBIDDEN", { message: "Sign-ups are closed on this server." });
+          if (!signupAllowed(user.email)) throw new APIError("FORBIDDEN", { code: "SIGNUPS_CLOSED", message: "Sign-ups are closed on this server." });
           return { data: user };
         },
       },

@@ -13,6 +13,8 @@ COPY package.json bun.lock tsconfig.base.json ./
 COPY packages/contract/package.json packages/contract/
 COPY packages/db/package.json packages/db/
 COPY packages/sdk/package.json packages/sdk/
+COPY packages/ui/package.json packages/ui/
+COPY packages/i18n/package.json packages/i18n/
 COPY packages/cli/package.json packages/cli/
 COPY packages/desktop-sdk/package.json packages/desktop-sdk/engine.json packages/desktop-sdk/
 COPY packages/desktop-sdk/scripts packages/desktop-sdk/scripts
@@ -39,6 +41,8 @@ COPY package.json bun.lock tsconfig.base.json ./
 COPY packages/contract/package.json packages/contract/
 COPY packages/db/package.json packages/db/
 COPY packages/sdk/package.json packages/sdk/
+COPY packages/ui/package.json packages/ui/
+COPY packages/i18n/package.json packages/i18n/
 COPY packages/cli/package.json packages/cli/
 COPY packages/desktop-sdk/package.json packages/desktop-sdk/engine.json packages/desktop-sdk/
 COPY packages/desktop-sdk/scripts packages/desktop-sdk/scripts

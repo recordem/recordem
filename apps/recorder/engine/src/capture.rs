@@ -99,12 +99,14 @@ pub async fn record(dir: &Path, mic_device: Option<String>, voice_hq: bool, stop
                     let mut m = fr.preferred_mic();
                     let mine = m.iter().fold(0f32, |a, x| a.max(x.abs()));
                     peak_mic = peak_mic.max(mine);
-                    if mine > 0.05 && !muted.load(Ordering::Relaxed) {
+                    // What is dictated into another app meanwhile isn't said to the call: silence, as if muted.
+                    let quiet = muted.load(Ordering::Relaxed) || crate::dictation::keeps_out();
+                    if mine > 0.05 && !quiet {
                         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
                         crate::participants::ME_AUDIBLE_AT.store(now, Ordering::Relaxed);
                     }
                     let pause = paused.load(Ordering::Relaxed);
-                    if muted.load(Ordering::Relaxed) || pause {
+                    if quiet || pause {
                         m = vec![0.0; m.len()].into();
                     }
                     let loud = fr.raw_speaker.iter().fold(0f32, |a, x| a.max(x.abs()));
@@ -142,7 +144,7 @@ pub async fn record(dir: &Path, mic_device: Option<String>, voice_hq: bool, stop
             },
             frame = async { match hq.as_mut() { Some(s) => s.next().await, None => std::future::pending().await } } => match (frame, hq_file.as_mut()) {
                 (Some(Ok(fr)), Some(w)) => {
-                    if muted.load(Ordering::Relaxed) || paused.load(Ordering::Relaxed) {
+                    if muted.load(Ordering::Relaxed) || paused.load(Ordering::Relaxed) || crate::dictation::keeps_out() {
                         write(w, &vec![0.0; fr.raw_mic.len()])?;
                     } else {
                         write(w, &fr.raw_mic)?;

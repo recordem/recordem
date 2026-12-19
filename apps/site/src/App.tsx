@@ -1,249 +1,187 @@
-// The landing page (recordem.dev). One bold element, the hero: the call itself, drawn edge to edge as audio bars
-// colored by who is speaking, with what they said underneath. Everything after it stays quiet.
-import { Architecture } from "./Architecture";
+// The landing page (recordem.dev): the line and the notes it ends in, then one block per thing the product does, each
+// with its own screen, then a whole meeting to try, what developers get, and the price.
+import { translator, type Locale } from "@recordem/i18n";
+import { Icon, Logo } from "@recordem/ui";
+import { useMemo, type ReactNode } from "react";
 import { CodeBlock, CodeTabs } from "./Code";
-import { NoBot } from "./NoBot";
-import {
-  AGENT, APP, BACKEND, CALL_END, clock, DESKTOP, DOWNLOAD, GITHUB, LINES, NOTES, NOTES_AT, PLATFORMS, SELF_HOST,
-  useCallTime, VOICES, type Voice,
-} from "./content";
+import type { Content } from "./content/types";
+import { DICTATION, SHARING } from "./features";
+import { LanguageChoice, Suggestion } from "./Languages";
+import { AGENT, BACKEND, DESKTOP, DOCS, DOWNLOAD, GITHUB, inRepo, LICENSES, OPENAPI, SELF_HOST } from "./links";
+import { usePortal } from "./source";
+import { loadContent } from "./load";
+import { PATHS } from "./locales";
+import { PageContext, usePage } from "./page";
+import { Sample } from "./Sample";
+import { AgentScreen, CallScreen, NotesScreen, ReadyScreen, VoicesScreen } from "./Screens";
+import "@recordem/ui/styles.css";
 import "./styles.css";
 
-function Wordmark() {
-  return <a className="wordmark" href="/" aria-label="Recordem home"><span className="dot" aria-hidden="true" />recordem</a>;
+const offers = async (to: Locale) => ({ to, ...(await loadContent(to)).suggest, close: translator(to).t("close") });
+
+function Home() {
+  const { c, locale } = usePage();
+  return <a className="home-link" href={PATHS[locale]} aria-label={c.home}><Logo /></a>;
 }
 
 /** Both are in the prerendered page; the `signed-in` class index.html puts on <html> picks one. */
 function SignInOrOpen() {
-  return <><span className="if-out">Sign in</span><span className="if-in">Open app</span></>;
+  const { c, t } = usePage();
+  return <><span className="if-out">{t("sign_in")}</span><span className="if-in">{c.openApp}</span></>;
 }
 
-// The bars of the call: one every BAR seconds, each with the voice speaking at that moment (or none) and a height
-// that only depends on its index, so the server and the browser draw the same thing.
-const BARS = 150;
-const BAR = CALL_END / BARS;
-const noise = (i: number) => {
-  const x = Math.sin(i * 12.9898 + 78.233) * 43758.5453;
-  return x - Math.floor(x);
-};
-const WAVE = Array.from({ length: BARS }, (_, i) => {
-  const at = i * BAR + BAR / 2;
-  const line = LINES.find((l) => at >= l.start && at < l.end);
-  if (!line) return { at, voice: null as Voice | null, h: 0.05 + noise(i) * 0.05 };
-  const edge = Math.min(at - line.start, line.end - at); // words swell in and out
-  const env = Math.min(1, edge / 0.35);
-  return { at, voice: line.voice as Voice | null, h: (0.25 + 0.75 * (0.35 + 0.65 * noise(i))) * (0.4 + 0.6 * env) };
-});
-
-function Wave({ t, height = 160, playhead = true }: { t: number; height?: number; playhead?: boolean }) {
-  const w = 1600, gap = w / BARS, bw = gap * 0.56;
+function Header() {
+  const { c } = usePage();
+  const portal = usePortal();
   return (
-    <svg className="wave" viewBox={`0 0 ${w} ${height}`} preserveAspectRatio="none" aria-hidden="true" style={{ height }}>
-      {WAVE.map((b, i) => {
-        const bh = Math.max(3, b.h * height * 0.92);
-        return (
-          <rect key={i} x={i * gap + (gap - bw) / 2} y={(height - bh) / 2} width={bw} height={bh} rx={bw / 2}
-            className={`${b.voice ? `b-${b.voice}` : "b-quiet"}${b.at > t ? " later" : ""}`} />
-        );
-      })}
-      {playhead && t < CALL_END && <rect className="head" x={(t / CALL_END) * w - 1.5} y={0} width={3} height={height} />}
-    </svg>
-  );
-}
-
-// The band in miniature: the whole call, already said.
-function MiniWave({ className = "" }: { className?: string }) {
-  return <div className={`mini ${className}`}><Wave t={CALL_END} height={28} playhead={false} /></div>;
-}
-
-function Caption({ t }: { t: number }) {
-  const ended = t >= CALL_END;
-  if (ended && t >= NOTES_AT) {
-    return (
-      <div className="caption notes" aria-live="off">
-        <span className="cap-who">Action items</span>
-        <span className="cap-said">
-          {NOTES.map((n, i) => <span key={n.who}>{i > 0 && " · "}<b className={`v-${n.voice}`}>{n.who}</b> {n.text}</span>)}
-        </span>
-      </div>
-    );
-  }
-  const line = [...LINES].reverse().find((l) => l.start <= t) ?? LINES[0];
-  const words = line.text.split(" ");
-  const shown = t >= line.end ? words.length : Math.max(1, Math.ceil(((t - line.start) / (line.end - line.start)) * words.length));
-  return (
-    <div className="caption" aria-live="off">
-      <span className={`cap-who v-${line.voice}`}>{VOICES.find((v) => v.id === line.voice)!.name}</span>
-      <span className="cap-said">{words.slice(0, shown).join(" ")}</span>
-    </div>
+    <header className="site-in top">
+      <Home />
+      <nav aria-label={c.nav.label}>
+        <a className="wide" href="#developers">{c.nav.developers}</a>
+        <a className="wide" href="#pricing">{c.nav.pricing}</a>
+        <a className="wide" href={GITHUB}>GitHub</a>
+        <a className="btn" href={portal}><SignInOrOpen /></a>
+      </nav>
+    </header>
   );
 }
 
 function Hero() {
-  const t = useCallTime("wave");
-  const ended = t >= CALL_END;
+  const { c, t } = usePage();
   return (
     <section className="hero">
-      <div className="hero-copy wrap">
-        <h1>Every call, remembered.<br />No bot in the room.</h1>
-        <p className="lede">
-          Recordem quietly records your meetings on your Mac and remembers who said what.
-          Come back to them later, ask your agent, or build on them.
-        </p>
-        <div className="ctas">
-          <a className="btn" href={DOWNLOAD}>Download for Mac</a>
-          <a className="btn ghost" href={`${GITHUB}#readme`}>Read the docs</a>
+      <div className="hero-in">
+        <h1><span>{c.headline[0]}</span>{" "}<span>{c.headline[1]}</span></h1>
+        <p className="lede">{c.lede}</p>
+        <div className="cta">
+          <a className="btn btn-primary btn-lg" href={DOWNLOAD} data-umami-event="download">{t("get_app")}</a>
+          <a className="btn btn-lg" href="#meeting">{c.seeMeeting}</a>
         </div>
-        <p className="fine">Free for solo use. Open source. Apple silicon, macOS 14.4 or later.</p>
+        <p className="fine">{c.fine}</p>
+        <ReadyScreen />
       </div>
-
-      <figure className="band" id="wave" aria-label="A call being recorded: the audio, colored by who is speaking, and what they said">
-        <div className="band-meta wrap">
-          <span className={ended ? "rec off" : "rec"} aria-hidden="true" />
-          <b>Design review</b>
-          <span className="muted">{ended ? "Saved" : "Recording"}</span>
-          <span className="legend">
-            {VOICES.map((v) => <span key={v.id} className={`v-${v.id}`}><i />{v.name}</span>)}
-          </span>
-          <span className="clock">{clock(Math.min(t, CALL_END))}</span>
-        </div>
-        <Wave t={t} />
-        <div className="wrap"><Caption t={t} /></div>
-      </figure>
-
-      <p className="platforms wrap">Works with {PLATFORMS.slice(0, -1).join(", ")} and {PLATFORMS.at(-1)}, in the browser or their apps.</p>
     </section>
   );
 }
 
-const Check = () => (
-  <svg className="check" viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 8.5l3 3 6-7" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" /></svg>
-);
-
-export function App() {
+function Block({ id, title, children, screen }: { id: string; title: string; children: ReactNode; screen: ReactNode }) {
   return (
-    <div className="page">
-      <a className="skip" href="#main">Skip to content</a>
-      <header className="nav">
-        <div className="wrap nav-in">
-          <Wordmark />
-          <nav aria-label="Main">
-            <a href="#developers">Developers</a>
-            <a href="#self-host">Self-host</a>
-            <a href="#pricing">Pricing</a>
-            <a href={GITHUB}>GitHub</a>
-          </nav>
-          <a className="btn ghost small" href={APP}><SignInOrOpen /></a>
+    <section className="site-in block" id={id} aria-labelledby={`${id}-h`}>
+      <div className="words"><h2 id={`${id}-h`}>{title}</h2>{children}</div>
+      {screen}
+    </section>
+  );
+}
+
+function Developers() {
+  const { c } = usePage();
+  const { parts, tabs } = c.build;
+  const list: [string, string, string][] = [
+    ["API", parts.api, OPENAPI],
+    ["SDK", parts.sdk, inRepo("packages/sdk")],
+    ["Desktop SDK", parts.desktop, inRepo("packages/desktop-sdk")],
+    ["CLI", parts.cli, inRepo("packages/cli")],
+    ["MCP", parts.mcp, inRepo("apps/mcp")],
+    ["Webhooks", parts.webhooks, `${inRepo("packages/sdk")}#readme`],
+  ];
+  return (
+    <section className="dev" id="developers" aria-labelledby="dev-h">
+      <div className="site-in">
+        <div className="words"><h2 id="dev-h">{c.build.title}</h2><p>{c.build.text}</p></div>
+        <div className="dev-grid">
+          <ul className="parts">{list.map(([name, what, href]) => <li key={name}><a href={href}>{name}</a><span>{what}</span></li>)}</ul>
+          <CodeTabs label={c.build.samples} tabs={[{ ...tabs.backend, code: BACKEND }, { ...tabs.desktop, code: DESKTOP }, { ...tabs.agent, code: AGENT }]} />
         </div>
-      </header>
-
-      <main id="main">
-        <Hero />
-
-        <section className="nobot wrap" aria-labelledby="nobot-h">
-          <header className="intro">
-            <h2 id="nobot-h">It listens from your computer, not from inside the call.</h2>
-          </header>
-          <NoBot />
-        </section>
-
-        <section className="engine wrap" aria-labelledby="engine-h">
-          <header className="intro split">
-            <h2 id="engine-h">A Rust engine does the hard part on the device.</h2>
-            <p>
-              Capture, speaker separation and transcription all happen on your Mac. The same engine ships inside the
-              Desktop SDK, so your product gets everything the app does.
-            </p>
-          </header>
-          <Architecture />
-          <dl className="facts">
-            <div><dt>Notes you shape</dt><dd>Summary, action items and topics from any OpenAI-compatible model, local or hosted.</dd></div>
-            <div><dt>Never lost</dt><dd>A recording that can’t upload stays on the computer and resumes on its own.</dd></div>
-            <div><dt>Your settings</dt><dd>Pick the languages, the speech models and the microphone. Change them whenever you want.</dd></div>
-          </dl>
-        </section>
-
-        <section className="dev" id="developers" aria-labelledby="dev-h">
-          <div className="wrap dev-in">
-            <header className="intro">
-              <h2 id="dev-h">Build on your meetings.</h2>
-              <p>
-                Recordem is one OpenAPI contract. The web app, the CLI and the MCP server use the same API you do, with
-                typed clients for your backend and your desktop app.
-              </p>
-              <p><a className="link" href={`${GITHUB}/tree/main/packages/sdk`}>SDK reference</a></p>
-            </header>
-            <div className="editor">
-              <CodeTabs tabs={[
-                { label: "Your backend", note: "Create recordings with an API key, hear back by webhook.", code: BACKEND },
-                { label: "Your desktop app", note: "Record your users’ calls from Electron or Node. Your API key never leaves your backend.", code: DESKTOP },
-                { label: "Your agent", note: "Search what was said and decided, from any agent.", code: AGENT },
-              ]} />
-            </div>
-          </div>
-        </section>
-
-        <section className="self wrap" id="self-host" aria-labelledby="self-h">
-          <header className="intro">
-            <h2 id="self-h">Run it on your own servers.</h2>
-            <p>It needs Postgres and Redis, nothing else.</p>
-            <dl className="licenses">
-              <div><dt>Server</dt><dd>AGPL-3.0</dd></div>
-              <div><dt>Recorder and SDKs</dt><dd>MIT, ship them inside your product</dd></div>
-            </dl>
-            <p><a className="link" href={GITHUB}>recordem/recordem on GitHub</a></p>
-          </header>
-          <div className="terminal">
-            <div className="term-bar" aria-hidden="true"><span className="lights"><i /><i /><i /></span></div>
-            <CodeBlock code={SELF_HOST} />
-          </div>
-        </section>
-
-        <section className="pricing wrap" id="pricing" aria-labelledby="pricing-h">
-          <header className="intro split">
-            <h2 id="pricing-h">Free when it’s just you.</h2>
-            <p>Use it on your own at no cost, or run the whole thing on your servers.</p>
-          </header>
-          <div className="plans">
-            <div className="plan solo">
-              <h3>Solo</h3>
-              <p className="price">$0</p>
-              <p className="plan-for">For one person, for as long as you like.</p>
-              <ul>
-                <li><Check />The Mac recorder</li>
-                <li><Check />The web app, search and notes</li>
-                <li><Check />The CLI and the MCP server</li>
-              </ul>
-              <a className="btn" href={DOWNLOAD}>Download for Mac</a>
-            </div>
-            <div className="plan">
-              <h3>Self-hosted</h3>
-              <p className="price">$0</p>
-              <p className="plan-for">Everything, on your own servers.</p>
-              <ul>
-                <li><Check />The whole server, open source</li>
-                <li><Check />Your data never leaves</li>
-                <li><Check />Your own rules</li>
-              </ul>
-              <a className="btn ghost" href={GITHUB}>View on GitHub</a>
-            </div>
-          </div>
-        </section>
-      </main>
-
-      <footer className="foot">
-        <div className="wrap foot-in">
+        <div className="dev-grid own" id="self-host">
           <div>
-            <Wordmark />
-            <p>Meeting memory, without the bot.</p>
+            <h3>{c.host.title}</h3>
+            <p>{c.host.text}</p>
+            <dl>
+              <div><dt>{c.host.server}</dt><dd>{c.host.serverLicense}</dd></div>
+              <div><dt>{c.host.packages}</dt><dd>{c.host.packagesLicense}</dd></div>
+            </dl>
           </div>
-          <nav aria-label="Footer">
-            <a href={APP}><SignInOrOpen /></a>
-            <a href={GITHUB}>GitHub</a>
-            <a href={`${GITHUB}/blob/main/LICENSING.md`}>License</a>
-          </nav>
+          <div className="editor" data-theme="dark"><CodeBlock code={SELF_HOST} /></div>
         </div>
-      </footer>
-    </div>
+      </div>
+    </section>
+  );
+}
+
+function Pricing() {
+  const { c, t } = usePage();
+  const { solo, own } = c.pricing;
+  const plans = [{ ...solo, href: DOWNLOAD, button: t("get_app"), main: true }, { ...own, href: GITHUB, main: false }];
+  return (
+    <section className="site-in pricing" id="pricing" aria-labelledby="pricing-h">
+      <div className="words"><h2 id="pricing-h">{c.pricing.title}</h2><p>{c.pricing.text}</p></div>
+      <div className="plans">
+        {plans.map((p) => (
+          <div className="plan" key={p.name}>
+            <h3>{p.name}</h3>
+            <p className="price">{p.price}</p>
+            <p className="t2">{p.text}</p>
+            <ul>{p.points.map((x) => <li key={x}><Icon name="check" />{x}</li>)}</ul>
+            <a className={`btn btn-lg${p.main ? " btn-primary" : ""}`} href={p.href} data-umami-event={p.main ? "download" : undefined}>{p.button}</a>
+          </div>
+        ))}
+      </div>
+    </section>
+  );
+}
+
+function Footer() {
+  const { c } = usePage();
+  const portal = usePortal();
+  return (
+    <footer className="site-in foot">
+      <div><Home /><p className="t2 sm">{c.foot.line}</p></div>
+      <nav aria-label={c.foot.label}>
+        <a href={GITHUB}>GitHub</a>
+        <a href={DOCS}>{c.foot.docs}</a>
+        <a href={LICENSES}>{c.foot.license}</a>
+        <a href={portal}><SignInOrOpen /></a>
+      </nav>
+      <LanguageChoice />
+    </footer>
+  );
+}
+
+export function App({ locale, content: c }: { locale: Locale; content: Content }) {
+  const page = useMemo(() => ({ locale, c, t: translator(locale).t }), [locale, c]);
+  const { t } = page;
+  const agents = usePortal("/agents");
+  return (
+    <PageContext value={page}>
+      <div className="rc site">
+        <a className="skip" href="#main">{c.skip}</a>
+        <Header />
+        <main id="main">
+          <Hero />
+          <Block id="record" title={c.record.title} screen={<CallScreen />}>
+            <p>{c.record.text}</p>
+            <p className="aside">{t("o_tell")}</p>
+          </Block>
+          <Block id="notes" title={c.notes.title} screen={<NotesScreen />}>
+            <p>{c.notes.text}</p>
+            {SHARING && <p>{c.notes.share}</p>}
+          </Block>
+          <Block id="voices" title={c.voices.title} screen={<VoicesScreen />}><p>{c.voices.text}</p></Block>
+          <Block id="agents" title={c.agents.title} screen={<AgentScreen />}>
+            <p>{c.agents.text}</p>
+            <p><a href={agents}>{c.agents.connect}</a></p>
+          </Block>
+          {DICTATION && <p className="site-in also">{c.dictation}</p>}
+          <Block id="meeting" title={c.sample.title} screen={<Sample />}>
+            <p>{c.sample.text}</p>
+            <p className="aside">{c.sample.madeUp}</p>
+          </Block>
+          <Developers />
+          <Pricing />
+        </main>
+        <Footer />
+        <Suggestion offers={offers} />
+      </div>
+    </PageContext>
   );
 }

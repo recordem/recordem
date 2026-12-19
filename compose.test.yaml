@@ -21,6 +21,13 @@ x-app: &app
     LLM_BASE_URL: http://localhost:39430/v1
     LLM_MODEL: fake
     LLM_API_KEY: fake
+    MEASUREMENT_URL: http://localhost:39430/measured
+    MEASUREMENT_KEY: fake
+    MEASUREMENT_EVERY_MS: "2000"
+    TELEGRAM_API: http://localhost:39430/telegram
+    TELEGRAM_BOT_TOKEN: fake
+    TELEGRAM_CHAT_ID: "1"
+    TEAM_EVERY_MS: "1000"
 
 services:
   postgres:
@@ -86,6 +93,7 @@ services:
     <<: *app
     profiles: [tests]
     user: root # it builds the CLI in packages/cli
+    environment: { <<: *env, MEASURED_URL: "http://localhost:39430/measured" }
     command: sh -ec "for t in smoke agents sdk; do bun scripts/$$t.ts; done"
     volumes: ["./scripts:/app/scripts:ro"]
   e2e:

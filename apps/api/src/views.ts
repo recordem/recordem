@@ -4,9 +4,9 @@ import type { meetings, notes, recordings, SpeakerName, tracks, transcripts } fr
 type Row<T extends { $inferSelect: unknown }> = T["$inferSelect"];
 const iso = (d: Date | null) => d?.toISOString() ?? null;
 
-export const meetingView = (m: Row<typeof meetings>, live: Set<string>) => ({
+export const meetingView = (m: Row<typeof meetings>, live: Set<string>, people: Map<string, string[]>) => ({
   id: m.id, title: m.title, call_key: m.callKey, starts_at: m.startsAt.toISOString(),
-  ends_at: iso(m.endsAt), live: live.has(m.id), created_at: m.createdAt.toISOString(),
+  ends_at: iso(m.endsAt), live: live.has(m.id), people: people.get(m.id) ?? [], created_at: m.createdAt.toISOString(),
 });
 
 export const trackView = (t: Row<typeof tracks>) => ({ kind: t.kind, content_type: t.contentType, bytes: t.bytes });

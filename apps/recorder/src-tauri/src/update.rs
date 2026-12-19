@@ -1,7 +1,8 @@
 // Updates: the app asks the newest GitHub release (its latest.json, whose package is signed with the release key that
-// tauri.conf.json's public key checks) at start and every few hours. A newer version is offered in
-// a card at the corner of the screen (the call prompt's), and shows in the menu and the window's footer; installing it downloads it, checks the signature, puts it in place and restarts. Never while a call
-// is being recorded or processed. Dev builds never update themselves.
+// tauri.conf.json's public key checks) at start and every few hours. A newer version is offered in a card at the corner
+// of the screen, and shows in the menu and the window's sidebar; installing it downloads it, checks the signature, puts
+// it in place and restarts. Never while a call is being recorded, transcribed or sent. Dev builds never update
+// themselves.
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime};
 use tauri::AppHandle;
@@ -14,7 +15,7 @@ pub fn available() -> Option<String> {
     AVAILABLE.lock().unwrap().clone()
 }
 
-/// The version they said "later" to, and until when it isn't offered again (the menu and the footer still have it).
+/// The version they said "later" to, and until when it isn't offered again (the menu and the sidebar still have it).
 static LATER: Mutex<Option<(String, SystemTime)>> = Mutex::new(None);
 const LATER_FOR: Duration = Duration::from_secs(24 * 3600);
 
@@ -35,7 +36,7 @@ pub async fn check(app: &AppHandle) -> anyhow::Result<Option<String>> {
     let changed = *AVAILABLE.lock().unwrap() != version;
     *AVAILABLE.lock().unwrap() = version.clone();
     if changed {
-        crate::refresh_tray(app);
+        crate::changed(app);
     }
     Ok(version)
 }
@@ -53,7 +54,7 @@ pub fn spawn(app: AppHandle) {
             // Every minute in between: a version found during a call is offered once the call is over and sent.
             for _ in 0..6 * 60 {
                 if offered(&app).is_some() {
-                    crate::show_prompt(&app);
+                    crate::changed(&app);
                 }
                 tokio::time::sleep(Duration::from_secs(60)).await;
             }
@@ -71,7 +72,7 @@ pub async fn install(app: AppHandle) -> anyhow::Result<()> {
     }
     let Some(u) = app.updater()?.check().await? else {
         *AVAILABLE.lock().unwrap() = None;
-        crate::refresh_tray(&app);
+        crate::changed(&app);
         anyhow::bail!("Recordem is up to date");
     };
     let package = u.download(|_, _| {}, || {}).await?;

@@ -17,6 +17,7 @@ export const Meeting = z.object({
   starts_at: z.string().datetime({ offset: true }),
   ends_at: z.string().datetime({ offset: true }).nullable(),
   live: z.boolean().openapi({ description: "It is being recorded now" }),
+  people: z.array(z.string()).openapi({ description: "Who else was in it, by name: everyone the call app listed and every voice with a name, without whoever recorded it" }),
   created_at: z.string().datetime({ offset: true }),
 }).openapi("Meeting");
 
@@ -195,6 +196,31 @@ export const NameSpeaker = z.object({
   label: z.string().max(40).openapi({ example: "system:1" }),
   name: z.string().trim().max(200).nullable().openapi({ description: "null or empty: the voice goes back to unnamed" }),
 }).openapi("NameSpeaker");
+
+export const Share = z.object({
+  recording_id: z.string().uuid(),
+  token: z.string().openapi({ description: "What the link carries; whoever has it can read what is shared (getShared)" }),
+  transcript: z.boolean().openapi({ description: "The transcript is shown too, not only the notes" }),
+  created_at: datetime(),
+}).openapi("Share");
+
+export const PutShare = z.object({
+  transcript: z.boolean().default(false).openapi({ description: "Show the transcript too; default only the notes" }),
+}).openapi("PutShare");
+
+/** What a link shows: nothing that leads to the workspace, the account, the call's link or the audio. */
+export const Shared = z.object({
+  title: z.string().nullable(),
+  starts_at: datetime(),
+  ends_at: datetime().nullable(),
+  notes: Notes.pick({ summary: true, action_items: true, topics: true, language: true }),
+  transcript: z.object({
+    people: z.array(z.object({
+      key: z.string(), name: z.string().nullable().openapi({ description: "null: a voice nobody named" }),
+    })).openapi({ description: "Whose voices they are, in the order they first spoke" }),
+    lines: z.array(z.object({ start_ms: z.number().int(), end_ms: z.number().int(), person: z.string().openapi({ description: "`key` in people" }), text: z.string() })),
+  }).nullable().openapi({ description: "null when only the notes are shared" }),
+}).openapi("Shared");
 
 export const MeetingDetail = Meeting.extend({ recordings: z.array(Recording) }).openapi("MeetingDetail");
 

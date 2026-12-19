@@ -1,12 +1,13 @@
 # Recorder (macOS)
 
 Menu-bar app that notices a call, records it on this Mac (no bot joins the call), transcribes it here and delivers
-the transcript, then the audio, to a Recordem server. MIT licensed.
+the transcript, then the audio, to a Recordem server. It also takes dictation, into any app. MIT licensed.
 
 It is two parts, the same split any app embedding Recordem uses (the Desktop SDK):
 
 ```
-src-tauri/        the app: window, menu bar, sign-in, "record this call?", creates each recording with an upload token
+src-tauri/        the app: panel, cards, window, menu bar, sign-in, dictation; creates each recording with an upload token
+ui/               the app's windows; ui/gen is made from packages/ui and packages/i18n (scripts/ui.ts)
 engine/           recordem-engine: detection, capture, participants, transcription, sending (with the token only)
 desktop/          recordem-desktop: the engine as an executable, JSON lines over stdin/stdout; a sidecar of the app
 desktop-client/   the `recordem-desktop` crate: spawns the executable, typed commands and events (the app uses it)
@@ -44,10 +45,10 @@ doesn't inherit, so `Cargo.lock` (the workspace's, in this folder) was seeded fr
 and rebuild. Never depend on anything under their `enterprise/` (commercial license).
 
 **Speech recognition** is an engine behind one interface (`engine/src/asr.rs`), and the model is picked per use in
-Settings → Model: `asr_live` (the draft during the call) and `asr_final` (the pass after it) in `config.json`. The list
-is `engine/src/models.rs`: Whisper Small, Medium, Large v3 Turbo (`"whisper"`, the default) and Large v3, and Parakeet
-v2, v3 (`"parakeet"`) and Ultra. Each downloads into `models/` when picked there, and only the default comes with the
-first setup. Parakeet runs in a helper process (`parakeet/`, Swift, FluidAudio on the Neural Engine, Apache-2.0)
+Settings → Advanced → Speech model: `asr_live` (the draft during the call) and `asr_final` (the pass after it) in `config.json`. The list
+is `engine/src/models.rs`: Whisper Small, Medium, Large v3 Turbo (`"whisper"`, the engine's default) and Large v3, and
+Parakeet v2, v3 (`"parakeet"`) and Ultra. Each downloads into `models/` when picked there. A new install of the app
+downloads one, picked from the Mac's chip and memory (`src-tauri/src/hardware.rs` says on what grounds). Parakeet runs in a helper process (`parakeet/`, Swift, FluidAudio on the Neural Engine, Apache-2.0)
 bundled next to the app, which also fetches its models (`--download`) and says whether one is there (`--check`). Compare
 engines on the same audio, the way the recorder runs them:
 `cargo run --release -p recordem-engine --features bench --bin asr-bench -- call.wav whisper parakeet --lang pt,en` (with
@@ -74,7 +75,32 @@ cargo run --release -p recordem-engine --features bench --bin eval -- ~/recordem
 
 `--baseline` exits 1 when DER or WER went up more than a point, lines repeat more, or a stage got 25% slower.
 
-**UI** is plain HTML/JS in `ui/` (no bundler, no package.json), outside the bun workspace.
+**UI** is plain HTML/JS in `ui/` (no bundler, no package.json), outside the bun workspace: `panel` (under the menu-bar
+icon), `card` (the corner of the screen), `pill` (dictation) and `index` (the window). Styles, icons, the font and the
+texts in English, Portuguese and Spanish come from `packages/ui` and `packages/i18n`: after changing either, run
+`bun apps/recorder/scripts/ui.ts` and commit `ui/gen` (`bun test apps/recorder` fails while it is stale). Rust says its
+texts from the same dictionaries (`src-tauri/src/i18n.rs`). It must work on macOS 14.4's WebKit: no `light-dark()`.
+
+**Calls back to back.** The engine lets go of a recording as soon as its audio is closed (`capture-ended`); its last live
+lines, its voices, the pass after the call and the upload go on behind the next one, one recording at a time. The app
+follows each on its own (`src-tauri/src/jobs.rs`): sends again what couldn't be sent, and looks for the notes
+(`GET /v1/recordings/{id}/notes`, less and less often) to tell when they are ready. Each recording
+keeps whose it is: with someone else signed in it is neither shown nor sent, and it goes once that person signs in again. The engine asks this itself, for
+the person and for the server, before every request. Recordings from versions that didn't keep an owner belong to whoever
+was signed in at the update; with nobody signed in they stay on the Mac until someone says they are theirs.
+
+**Permissions.** The engine looks at them every two seconds and says what changed (`permission-status`), so the window
+follows System Settings by itself. One that is off says which list it is in there: the call's audio is in the second one,
+"System Audio Recording Only". macOS can forget them after an update: whoever was already set up is told that it is asking
+again, as the app opens or as it happens, and a call that starts meanwhile gets a card, then the usual question once it is
+allowed. The texts of macOS's own prompts are in `src-tauri/lproj`. Our windows name macOS's buttons and lists in the
+system's language, which may not be the one picked in Settings.
+
+**Dictation** (`src-tauri/src/dictation/`, `engine/src/dictation.rs`): a global shortcut (⌥ Space) held or tapped, Esc to
+give up, and the text goes in where the cursor is, through the clipboard, which is put back. The live model writes it and
+stays loaded while dictation is on. It never leaves the Mac: the last 50 are in `dictations.json`. A call being recorded
+has silence in its place. Off until turned on, as it needs Accessibility; never in a password field. Measured in a
+virtual Mac with no GPU or Neural Engine (Parakeet v3, 2 s phrase): 0.3 s from letting go of the key to the text.
 
 ## Dev build
 
@@ -97,5 +123,6 @@ call code; without it the match is by time only). Releases: `scripts/release.sh`
 
 ## Where things live on the Mac
 
-`~/Library/Application Support/Recordem/`: `config.json` (0600, with the sign-in tokens), `models/` (574 MB, plus the models picked in Settings → Model),
-`recordings/<id>/`. A recording that wasn't sent (offline, app quit) is resumed on the next start.
+`~/Library/Application Support/Recordem/`: `config.json` (0600, with the sign-in tokens), `models/` (574 MB, plus the models picked in Settings),
+`recordings/<id>/`, `dictations.json`. A recording that wasn't sent is tried again while the app is open, and
+on the next start.

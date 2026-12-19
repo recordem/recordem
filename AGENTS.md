@@ -18,6 +18,9 @@ packages/contract/  zod schemas + route definitions → openapi.json
 packages/sdk/       TypeScript client: types generated from openapi.json (`bun run --filter @recordem/sdk generate`); on npm
                     as @recordem/sdk (npm pack builds dist/; the monorepo imports the source)
 packages/db/        Drizzle schema + migrations of the api database
+packages/ui/        design system: tokens.css (light and dark), components.css under `.rc`, icons, React components without data. The
+                    portal, the site, the sign-in pages and the Mac app share it; ui.test.ts checks that every text can be read
+packages/i18n/      the interface in en, pt, es: same keys in the three (TypeScript fails when one is missing), plurals, dates by Intl
 packages/cli/       `recordem` CLI: sign in (loopback PKCE), search, meetings, transcripts, notes; a client of packages/sdk
 packages/desktop-sdk/ `@recordem/desktop-sdk`: Node/Electron client of recordem-desktop (record calls from your app)
 skills/             agent skills (`npx skills add recordem/recordem`): how to use the CLI
@@ -31,6 +34,13 @@ compose.yaml        Postgres and Redis for dev and self-hosting
 - **Identity is separate.** `apps/auth` owns users, sessions, workspaces, OAuth clients and API keys in schema `auth`, under
   its own role. `apps/api` only verifies: JWTs against the auth JWKS (reading `sub`, `workspace`, `scope`, `machine`),
   and API keys (`rk_live_…`) by asking auth's internal port. Machine credentials: [docs/desktop-sdk-server.md](docs/desktop-sdk-server.md).
+- **No text written in a screen.** It is a key of `packages/i18n`, in the three languages, each written natively. The language of the
+  interface is not the language of a call: notes come out in the call's.
+- **Colors, sizes and type only from the tokens.** Red means recording (and the logo's dot), never an error or a person.
+- **Nothing is public by itself.** A recording's notes are shown to others only through a link its owner made
+  (`apps/api/src/shares.ts`), which answers field by field, never the audio.
+- **A server measures only itself, and only if told to** (`apps/worker/src/measure.ts`, `MEASUREMENT_URL` and `MEASUREMENT_KEY`): codes and
+  dates, never who or what was said.
 - **Every api row has a `workspace_id`**, and every query filters by it.
 - **Integrations are clients**: they keep their own data and store Recordem ids plus the opaque `ref` they gave us.
 - **Self-hosting is first-class.** Hosted-only concerns (billing, limits) plug in from outside this repository.
