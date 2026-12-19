@@ -41,3 +41,15 @@ test("search engines are told to leave shared meetings alone", async ({ request 
   expect(res.headers()["x-robots-tag"]).toBe("noindex");
   expect(res.headers()["referrer-policy"]).toBe("no-referrer");
 });
+
+test("a server that doesn't answer isn't taken for a meeting that isn't shared", async ({ page, user }) => {
+  await user.recorded(CALL);
+  await page.getByRole("link", { name: "Weekly sync" }).click();
+  await page.route("**/share", (route) => route.abort());
+  await page.getByRole("button", { name: "Share" }).click();
+  await expect(page.getByRole("button", { name: "Try again" })).toBeVisible();
+  await expect(page.getByRole("button", { name: "Create link" })).toHaveCount(0);
+  await page.unrouteAll();
+  await page.getByRole("button", { name: "Try again" }).click();
+  await expect(page.getByRole("button", { name: "Create link" })).toBeVisible();
+});

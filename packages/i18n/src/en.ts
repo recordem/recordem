@@ -112,6 +112,7 @@ export const en = {
   share_stop_sub: "The link stops working at once.",
   share_not_ready: "You can share it once the notes are ready.",
   shared_notes: "Shared meeting notes",
+  shared_recorder: "Who recorded it",
   shared_gone: "This link doesn't work anymore",
   shared_gone_sub: "Whoever shared it may have turned it off.",
   shared_cta: "Notes like these for your calls",

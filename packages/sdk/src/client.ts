@@ -53,7 +53,7 @@ export const operationsOf = (call: Call) => ({
     get: (id: string) => call<Schemas["Recording"]>("GET", `/v1/recordings/${encodeURIComponent(id)}`, "json"),
     /** A recording's notes: summary, action items, topics. Written by a language model from the final transcript, which also names voices it can tell from what was said (`source: llm`). Not found until they are ready (event `notes.ready`), nor when the server has no language model configured. */
     getNotes: (id: string) => call<Schemas["Notes"]>("GET", `/v1/recordings/${encodeURIComponent(id)}/notes`, "json"),
-    /** A recording's link, when it has one. Only for who recorded it. Not found when it isn't shared. */
+    /** A recording's link, when it has one. Only for who recorded it. Not found when it isn't shared. Reading the link is sharing too: whoever has it can read the notes. */
     getShare: (id: string) => call<Schemas["Share"]>("GET", `/v1/recordings/${encodeURIComponent(id)}/share`, "json"),
     /** Download an audio track. Redirects to a short-lived URL, or serves the bytes. */
     getTrack: (id: string, kind: "mix" | "mic_hq") => call<Blob>("GET", `/v1/recordings/${encodeURIComponent(id)}/tracks/${encodeURIComponent(kind)}`, "blob"),

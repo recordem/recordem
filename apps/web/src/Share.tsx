@@ -1,7 +1,7 @@
 // Sharing a recording's notes by link: off until the person makes one, with the transcript only when they say so.
 import { RecordemError, type components } from "@recordem/sdk";
 import { Icon } from "@recordem/ui";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "./api";
 import { signIn } from "./auth";
 import { Loading } from "./Frame";
@@ -18,18 +18,23 @@ export function ShareDialog({ recording, onClose }: { recording: string; onClose
   const [busy, setBusy] = useState(false);
 
   useEffect(() => { box.current?.showModal(); }, []);
-  useEffect(() => {
+  // Signed in before sharing existed: the permission comes with a new sign-in, which asks for nothing.
+  const old = (e: unknown) => e instanceof RecordemError && e.code === "insufficient_scope";
+  // "Not shared" is said only when the server says so: a failure isn't an answer.
+  const [unknown, setUnknown] = useState(false);
+  const look = useCallback(() => {
+    setUnknown(false);
     api.recordings.getShare(recording).then(setShare, (e) => {
-      if (e instanceof RecordemError && e.status === 404) setShare(null); else { setShare(null); setNote((e as Error).message); }
+      if (e instanceof RecordemError && e.status === 404) setShare(null); else if (old(e)) void signIn(); else setUnknown(true);
     });
   }, [recording]);
+  useEffect(look, [look]);
 
   const run = async (what: () => Promise<Share | null>) => {
     setBusy(true); setNote(null); setCopied(false);
     try { setShare(await what()); }
     catch (e) {
-      // Signed in before sharing existed: the permission comes with a new sign-in, which asks for nothing.
-      if (e instanceof RecordemError && e.code === "insufficient_scope") return signIn();
+      if (old(e)) return signIn();
       setNote(e instanceof RecordemError && e.status === 409 ? t("share_not_ready") : (e as Error).message);
     } finally { setBusy(false); }
   };
@@ -39,7 +44,8 @@ export function ShareDialog({ recording, onClose }: { recording: string; onClose
   return (
     <dialog ref={box} className="dialog" aria-label={t("share_title")} onClose={onClose} onClick={(e) => { if (e.target === box.current) box.current.close(); }}>
       <h2>{t("share_title")}</h2>
-      {share === undefined && <Loading />}
+      {share === undefined && !unknown && <Loading />}
+      {unknown && <div className="notice" role="alert"><span className="body">{t("err_generic")}</span><button className="btn btn-sm" onClick={look}>{t("try_again")}</button></div>}
       {share === null && <p className="t2">{t("share_off")}</p>}
       {share && (
         <>

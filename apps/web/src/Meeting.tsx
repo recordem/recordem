@@ -280,7 +280,8 @@ function RecordingView({ rec, title, onChange, onNotes, details, onCloseDetails 
     const ms = sought.current, i = segs.findLastIndex((s) => s.start_ms <= ms);
     sought.current = null;
     setAt(ms); setPlayed(true);
-    if (audio.current) audio.current.currentTime = ms / 1000;
+    // The audio may come after the text: it starts from there when it does.
+    if (audio.current) audio.current.currentTime = ms / 1000; else resume.current = { at: ms / 1000, playing: false };
     requestAnimationFrame(() => document.querySelector(`[data-line="${i}"]`)?.scrollIntoView({ block: "center" }));
   }, [segs]);
   const stop = async () => { setStopping(true); await api.recordings.stop(rec.id).catch(() => setStopping(false)); };
@@ -322,7 +323,8 @@ function RecordingView({ rec, title, onChange, onNotes, details, onCloseDetails 
       )}
       {soon && <p><span className="badge">{say("notes_soon")}</span></p>}
       {notes && <NotesView t={say} notes={notes} owner={owner} />}
-      {src && <audio ref={audio} src={src} preload="metadata" onTimeUpdate={(e) => { if (played) setAt(e.currentTarget.currentTime * 1000); }}
+      {/* Without a transcript there is no timeline to play from: the browser's own controls. */}
+      {src && <audio ref={audio} src={src} preload="metadata" controls={live || !tracks.length} onTimeUpdate={(e) => { if (played) setAt(e.currentTarget.currentTime * 1000); }}
         onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)}
         onLoadedMetadata={(e) => { if (Number.isFinite(e.currentTarget.duration)) setLength(e.currentTarget.duration * 1000); onLoaded(); }} />}
       {!live && tracks.length > 0 && (
@@ -349,13 +351,13 @@ function RecordingView({ rec, title, onChange, onNotes, details, onCloseDetails 
         {turns(segs.map((s, i) => ({ s, i })).filter(({ s }) => !person || voiceOf(s) === person), (s) => speakerName(say, s, segs, names)).map(({ s, i, who, same, asides }) => {
           const nameable = s.channel === "system" && !!s.speaker && !live;
           return (
-            <li key={i} data-line={i} className={`line ${color(s)}${i === now ? " is-now" : ""}${same ? " cont" : ""}`}>
+            <li key={i} data-line={i} className={`line ${color(s)}${i === now || asides.some((a) => a.i === now) ? " is-now" : ""}${same ? " cont" : ""}`}>
               {!same && (nameable
                 ? <NamePicker who={who} named={names.find((n) => n.label === s.speaker)} people={rec.attendees.filter((a) => a !== me)}
                     taken={names.filter((n) => n.label !== s.speaker).map((n) => n.name)} onPick={(name) => rename(s.speaker!, name)} />
                 : <span className="who">{who}</span>)}
               <button className="at" onClick={() => seek(s.start_ms)} disabled={!src} title={say("play_from", { time: clock(s.start_ms) })}>{clock(s.start_ms)}</button>
-              <p>{s.text}{asides.map((a) => <span key={a.i} className="aside"> {a.who}: {a.s.text}</span>)}</p>
+              <p>{s.text}{asides.map((a) => <span key={a.i} data-line={a.i} className="aside"> {a.who}: {a.s.text}</span>)}</p>
             </li>
           );
         })}

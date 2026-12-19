@@ -29,17 +29,17 @@ export function SharedPage({ token }: { token: string }) {
   const tracks = useMemo<Track[]>(() => {
     if (!m?.transcript) return [];
     const { people, lines } = m.transcript;
-    const all = people.map((p) => ({ channel: "system" as const, speaker: p.key }));
+    const all = people.filter((p) => p.key !== "mic").map((p) => ({ channel: "system" as const, speaker: p.key }));
     const color = voices(people.map((p) => p.key), "mic");
     // Here nobody is "you": whoever recorded it goes by name, or as one more voice.
-    return people.map((p, i) => ({
-      key: p.key, voice: color.get(p.key)!, name: p.name ?? (p.key === "mic" ? t("speaker_n", { n: i + 1 }) : speakerName(t, { channel: "system", speaker: p.key }, all)),
+    return people.map((p) => ({
+      key: p.key, voice: color.get(p.key)!, name: p.name ?? (p.key === "mic" ? t("shared_recorder") : speakerName(t, { channel: "system", speaker: p.key }, all)),
       spans: lines.filter((l) => l.person === p.key).map((l) => ({ start: l.start_ms, end: l.end_ms })),
     }));
   }, [m, t]);
   const of = (key: string) => tracks.find((x) => x.key === key);
   // A voice without a name, in notes shared without the transcript: its number is all there is to say.
-  const owner = (o: string) => (!isVoice(o) ? o : of(o)?.name ?? t("speaker_n", { n: o.split(":")[1] ?? "1" }));
+  const owner = (o: string) => (!isVoice(o) ? o : of(o)?.name ?? (o === "mic" ? t("shared_recorder") : t("speaker_n", { n: o.split(":")[1] ?? "1" })));
 
   const cta = (
     <aside className="shared-cta">

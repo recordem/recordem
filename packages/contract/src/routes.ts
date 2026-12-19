@@ -129,8 +129,8 @@ const audio = { "audio/mp4": { schema: z.string().openapi({ format: "binary" }) 
 
 export const getShare = createRoute({
   method: "get", path: "/v1/recordings/{id}/share", operationId: "getShare", tags: ["sharing"],
-  summary: "A recording's link, when it has one", ...needs("meetings:read"),
-  description: "Only for who recorded it. Not found when it isn't shared.",
+  summary: "A recording's link, when it has one", ...needs("meetings:share"),
+  description: "Only for who recorded it. Not found when it isn't shared. Reading the link is sharing too: whoever has it can read the notes.",
   request: { params: id },
   responses: { 200: json(Share, "The link"), ...errors, ...notFound },
 });

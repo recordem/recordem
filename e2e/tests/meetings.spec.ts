@@ -310,3 +310,20 @@ test("copies the notes", async ({ page, context, user }) => {
   expect(text).toContain("Weekly sync");
   expect(text).toMatch(/- Ana Souza: .*Friday/);
 });
+
+test("a recording without a transcript can still be played", async ({ page, user }) => {
+  const { recording_id } = await user.recorded(CALL);
+  await page.route(`**/recordings/${recording_id}/transcript`, (route) => route.fulfill({ status: 404, json: { error: "not_found", message: "transcript not found" } }));
+  await page.getByRole("link", { name: "Weekly sync" }).click();
+  await expect(page.getByText("No transcript for this recording.")).toBeVisible();
+  await expect(page.locator("audio")).toHaveAttribute("controls", "");
+});
+
+test("a search opens the moment also when the audio comes later, and a short answer inside someone's line", async ({ page, user }) => {
+  await user.recorded({ title: "Weekly sync", said: [["Ana Souza", "The review is done and I will explain why."], ["me", "Perfect, zebra."], ["Ana Souza", "So we publish on Friday."]] });
+  await page.route("**/tracks/*/url", async (route) => { await page.locator(".transcript li").first().waitFor(); await route.continue(); });
+  await page.getByRole("textbox", { name: "Search your meetings" }).fill("zebra");
+  await page.locator(".hit").filter({ hasText: "0:05" }).click();
+  await expect(page.locator(".transcript li.is-now")).toContainText("zebra");
+  await expect.poll(() => page.locator("audio").evaluate((a: HTMLAudioElement) => a.currentTime)).toBeGreaterThanOrEqual(5);
+});

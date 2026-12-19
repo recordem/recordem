@@ -113,6 +113,7 @@ export const pt: Record<Key, string> = {
   share_stop_sub: "O link para de funcionar na hora.",
   share_not_ready: "Dá para compartilhar quando as notas ficarem prontas.",
   shared_notes: "Notas de reunião compartilhadas",
+  shared_recorder: "Quem gravou",
   shared_gone: "Este link não funciona mais",
   shared_gone_sub: "Quem compartilhou pode ter desligado.",
   shared_cta: "Notas assim nas suas chamadas",

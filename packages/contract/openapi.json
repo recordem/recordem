@@ -2807,15 +2807,15 @@
         "security": [
           {
             "oauth2": [
-              "meetings:read"
+              "meetings:share"
             ]
           }
         ],
         "x-scopes": [
-          "meetings:read"
+          "meetings:share"
         ],
         "x-upload": false,
-        "description": "Only for who recorded it. Not found when it isn't shared.",
+        "description": "Only for who recorded it. Not found when it isn't shared. Reading the link is sharing too: whoever has it can read the notes.",
         "parameters": [
           {
             "schema": {

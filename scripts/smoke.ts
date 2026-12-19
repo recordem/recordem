@@ -205,6 +205,13 @@ if (process.env.MEASURED_URL) {
   step("never an email, a name or a title", !raw.includes("@") && !raw.includes("Smoke") && !raw.includes("Weekly"));
 }
 
+// the link is public: a token that only reads meetings doesn't get it
+{
+  const { paths } = await (await fetch(`${API}/v1/openapi.json`)).json() as { paths: Record<string, Record<string, { "x-scopes"?: string[] }>> };
+  const p = paths["/v1/recordings/{id}/share"]!;
+  step("every way to a link needs the permission to share", ["get", "put", "delete"].every((m) => p[m]?.["x-scopes"]?.includes("meetings:share")));
+}
+
 // moving: a second recording of the same meeting goes to a meeting of its own; the first meeting keeps the other one
 const rec2 = crypto.randomUUID();
 await call("POST", "/v1/recordings", { id: rec2, meeting_id: rec.meeting_id, started_at: new Date().toISOString() });

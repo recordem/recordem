@@ -182,7 +182,7 @@ export interface paths {
         };
         /**
          * A recording's link, when it has one
-         * @description Only for who recorded it. Not found when it isn't shared.
+         * @description Only for who recorded it. Not found when it isn't shared. Reading the link is sharing too: whoever has it can read the notes.
          */
         get: operations["getShare"];
         /**
