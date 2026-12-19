@@ -18,7 +18,9 @@ no closed folder in this repository.
 
 **Third-party code.** The recorder uses Anarlog's MIT crates (`audio`, `audio-actual`, `detect`, `pyannote-local`)
 pinned as git dependencies; nothing under their `enterprise/` folder (commercial license) may be used. whisper.cpp,
-the Whisper weights and Silero VAD are MIT.
+the Whisper weights and Silero VAD are MIT. Pasting a dictation follows Handy's way of doing it (MIT,
+`apps/recorder/LICENSES/Handy.txt`). The app's font, Instrument Sans, is under the SIL Open Font License
+(`apps/recorder/ui/gen/LICENSE-Instrument-Sans.txt`).
 
 **Model weights the recorder ships** (credit is what their licenses ask):
 

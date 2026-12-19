@@ -30,6 +30,8 @@ const SHORTEST: usize = RATE * 12 / 10;
 static OUT_UNTIL: AtomicU64 = AtomicU64::new(0);
 /// Dictations being heard or written: the next one may start while the last is still being written.
 static ACTIVE: AtomicU64 = AtomicU64::new(0);
+/// Those among them already said, with someone waiting for the text.
+static WRITING: AtomicU64 = AtomicU64::new(0);
 
 fn now_ms() -> u64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64)
@@ -40,10 +42,11 @@ pub fn keeps_out() -> bool {
     OUT_UNTIL.load(Ordering::Relaxed) > now_ms()
 }
 
-/// Between two turns of a call's transcription: waits while someone dictates (a minute at most, so it always ends).
-pub fn give_way() {
-    let since = Instant::now();
-    while ACTIVE.load(Ordering::Relaxed) > 0 && since.elapsed() < Duration::from_secs(60) {
+/// Between two turns of a call's transcription: waits while someone dictates (a minute at most, so it always ends). The
+/// live draft (`live`) only while their text is being written, as the call goes on.
+pub fn give_way(live: bool) {
+    let (who, since) = (if live { &WRITING } else { &ACTIVE }, Instant::now());
+    while who.load(Ordering::Relaxed) > 0 && since.elapsed() < Duration::from_secs(60) {
         std::thread::sleep(Duration::from_millis(50));
     }
 }
@@ -107,6 +110,7 @@ impl Dictation {
         let going = self.going.clone();
         tokio::spawn(async move {
             let heard = listen(id, &stop, &alive, &writer, &emit).await;
+            WRITING.fetch_add(1, Ordering::Relaxed);
             OUT_UNTIL.store(now_ms() + KEPT_OUT_AFTER_MS, Ordering::Relaxed);
             *going.lock().unwrap() = None;
             if let Err(e) = heard
@@ -213,7 +217,10 @@ impl Writer {
                     }
                 }
                 Job::Finish { stopped } => {
-                    let Some(mut d) = draft.take() else { continue };
+                    let Some(mut d) = draft.take() else {
+                        WRITING.fetch_sub(1, Ordering::Relaxed);
+                        continue;
+                    };
                     if d.alive.load(Ordering::Relaxed) {
                         if d.error.is_none() {
                             d.error = self.write(&mut d, true).err().map(|e| e.to_string());
@@ -222,6 +229,7 @@ impl Writer {
                         let text = d.error.is_none().then(|| d.text.join(" "));
                         (d.emit)(Event::Dictation { id: d.id, state, level: None, text, language: self.language.clone(), took_ms: Some(stopped.elapsed().as_millis() as u64), error: d.error });
                     }
+                    WRITING.fetch_sub(1, Ordering::Relaxed);
                     ACTIVE.fetch_sub(1, Ordering::Relaxed);
                 }
             }

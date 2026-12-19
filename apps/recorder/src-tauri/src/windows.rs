@@ -29,6 +29,8 @@ fn floating<'a>(app: &'a AppHandle, label: &str, page: &str, w: f64, h: f64) -> 
         .visible_on_all_workspaces(true)
         .skip_taskbar(true)
         .focused(false)
+        // The first click is on the button, not only on the window: these never have the focus when it comes.
+        .accept_first_mouse(true)
         .visible(false)
 }
 

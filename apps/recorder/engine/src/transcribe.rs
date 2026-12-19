@@ -123,7 +123,7 @@ fn channel(engine: &mut dyn Engine, audio: &[f32], turns: Vec<(usize, usize, Opt
         if b - a < RATE / 2 {
             continue;
         }
-        crate::dictation::give_way();
+        crate::dictation::give_way(false);
         let lang = engine.language(&audio[a..b], langs, prev.get(&speaker).map(String::as_str))?;
         out.extend(turn(engine, &audio[a..b], a, &lang, vocabulary, name, speaker.as_deref())?);
         prev.insert(speaker, lang);
