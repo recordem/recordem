@@ -420,6 +420,7 @@ export const pt: Record<Key, string> = {
   m_waits: "Esperando a conexão",
   m_waiting_one: "{count} gravação espera a conexão",
   m_waiting_other: "{count} gravações esperam a conexão",
+  m_kept: "Há gravações esperando neste Mac. Elas são enviadas quando quem as fez entrar.",
   m_not_saved: "Ainda não foi salva",
   m_none: "Suas chamadas aparecem aqui depois de gravadas.",
   m_update_after: "O Recordem se atualiza assim que a chamada estiver salva.",

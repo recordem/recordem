@@ -337,7 +337,8 @@ pub fn token_expiry(token: &str) -> Option<i64> {
     token_claims(token)?.get("exp")?.as_i64()
 }
 
-fn token_claims(token: &str) -> Option<Value> {
+/// What a token (a JWT) says. Not checked here, as above.
+pub fn token_claims(token: &str) -> Option<Value> {
     let payload = token.split('.').nth(1)?;
     serde_json::from_slice(&base64url(payload)?).ok()
 }

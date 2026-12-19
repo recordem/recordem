@@ -10,18 +10,13 @@ mod text;
 use crate::i18n::t;
 use crate::{config, windows};
 use hotkey::{HotKey, Key, Refused, Shortcut};
-use keys::{Do, Keys};
+use keys::{Do, Keys, Late};
 use recordem_desktop::{DictationState, StartDictation};
 use serde::Serialize;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, channel};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter};
-
-/// A dictation this long was forgotten on.
-const LONGEST: Duration = Duration::from_secs(10 * 60);
-/// The engine should have answered by then, even with a long one on a slow Mac.
-const ANSWER: Duration = Duration::from_secs(90);
 
 pub enum In {
     Key(Key),
@@ -65,7 +60,7 @@ pub fn begin(app: &AppHandle) {
     let _ = QUEUE.set(tx.clone());
     std::thread::spawn(move || heard.into_iter().try_for_each(|k| tx.send(In::Key(k))));
     let app = app.clone();
-    std::thread::spawn(move || Desk { app, keys: Keys::Idle, id: 0, since: Instant::now(), until: None, hotkey: None, shortcut: None, ready: None, esc: None, choosing: false, pressed: None, others: None, stopped: None }.run(rx));
+    std::thread::spawn(move || Desk { app, keys: Keys::Idle, id: Current::default(), since: Instant::now(), until: None, hotkey: None, shortcut: None, ready: None, esc: None, choosing: false, pressed: None, others: None, stopped: None }.run(rx));
     send(In::Settings);
 }
 
@@ -82,7 +77,7 @@ struct Desk {
     app: AppHandle,
     keys: Keys,
     /// The dictation going on; answers about an older one are dropped.
-    id: u64,
+    id: Current,
     /// When the current step began.
     since: Instant,
     /// The pill goes away by itself then.
@@ -100,37 +95,92 @@ struct Desk {
     stopped: Option<Instant>,
 }
 
+/// Runs `each` on everything that comes, or on None when nothing did for as long as `wait` says, and `always` after
+/// every one of them: something that keeps coming doesn't put off what is due.
+fn attend<S, T>(queue: &Receiver<T>, s: &mut S, wait: impl Fn(&S) -> Duration, each: impl Fn(&mut S, Option<T>), always: impl Fn(&mut S)) {
+    loop {
+        match queue.recv_timeout(wait(s)) {
+            Ok(x) => each(s, Some(x)),
+            Err(RecvTimeoutError::Timeout) => each(s, None),
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+        always(s);
+    }
+}
+
+/// Which dictation an answer may be about: the last one, until it is given up on.
+#[derive(Default)]
+struct Current(u64);
+
+impl Current {
+    fn next(&mut self) -> u64 {
+        self.0 += 1;
+        self.0
+    }
+
+    /// Whatever is still on its way about it comes too late: it would be written wherever the cursor is by then.
+    fn give_up(&mut self) {
+        self.0 += 1;
+    }
+
+    fn is(&self, id: u64) -> bool {
+        self.0 == id
+    }
+}
+
 impl Desk {
     fn run(mut self, queue: Receiver<In>) {
-        loop {
-            match queue.recv_timeout(self.wait()) {
-                Ok(In::Key(k)) => self.key(k),
-                Ok(In::Engine { id, state, level, text, took_ms, error }) if id == self.id => match state {
-                    DictationState::Listening if self.keys.listening() => self.pill(Pill::Listening { level: level.unwrap_or(0.0) }),
-                    DictationState::Listening => {}
-                    DictationState::Done => self.write(text.unwrap_or_default(), took_ms),
-                    DictationState::Failed => {
-                        eprintln!("dictation: {}", error.unwrap_or_default());
-                        self.say(t("err_generic"));
-                        self.over();
-                    }
-                },
-                Ok(In::Engine { .. }) => {}
-                Ok(In::Settings) => self.settle(),
-                Ok(In::Choosing(on)) => {
-                    self.choosing = on;
-                    self.settle();
+        attend(&queue, &mut self, Desk::wait, Desk::take, Desk::late);
+    }
+
+    fn take(&mut self, what: Option<In>) {
+        match what {
+            Some(In::Key(k)) => self.key(k),
+            Some(In::Engine { id, state, level, text, took_ms, error }) if self.id.is(id) => match state {
+                DictationState::Listening if self.keys.listening() => self.pill(Pill::Listening { level: level.unwrap_or(0.0) }),
+                DictationState::Listening => {}
+                DictationState::Done => self.write(text.unwrap_or_default(), took_ms),
+                DictationState::Failed => {
+                    eprintln!("dictation: {}", error.unwrap_or_default());
+                    self.say(t("err_generic"));
+                    self.over();
                 }
-                Ok(In::Engined) => {
-                    self.ready = None;
-                    if self.keys != Keys::Idle {
-                        self.say(t("err_generic"));
-                        self.over();
-                    }
-                    self.settle();
+            },
+            Some(In::Engine { .. }) => {}
+            Some(In::Settings) => self.settle(),
+            Some(In::Choosing(on)) => {
+                self.choosing = on;
+                self.settle();
+            }
+            Some(In::Engined) => {
+                self.ready = None;
+                if self.keys != Keys::Idle {
+                    self.id.give_up();
+                    self.say(t("err_generic"));
+                    self.over();
                 }
-                Err(RecvTimeoutError::Timeout) => self.tick(),
-                Err(RecvTimeoutError::Disconnected) => return,
+                self.settle();
+            }
+            None => self.tick(),
+        }
+    }
+
+    /// Ends what went on for too long.
+    fn late(&mut self) {
+        match self.keys.late(self.since.elapsed()) {
+            None => {}
+            Some(Late::Listening) => {
+                let act = self.keys.enough();
+                self.act(act);
+            }
+            Some(Late::Writing) => {
+                let id = self.id.0;
+                self.id.give_up();
+                if let Ok(e) = crate::engine(&self.app) {
+                    let _ = e.cancel_dictation(id);
+                }
+                self.say(t("err_generic"));
+                self.over();
             }
         }
     }
@@ -156,17 +206,8 @@ impl Desk {
                 windows::hide_pill(&self.app);
             }
         }
-        match self.keys {
-            Keys::Idle => self.look_for_others(),
-            Keys::Writing(_) if self.since.elapsed() > ANSWER => {
-                self.say(t("err_generic"));
-                self.over();
-            }
-            _ if self.since.elapsed() > LONGEST => {
-                let act = self.keys.enough();
-                self.act(act);
-            }
-            _ => {}
+        if self.keys == Keys::Idle {
+            self.look_for_others();
         }
     }
 
@@ -280,7 +321,7 @@ impl Desk {
                 self.since = Instant::now();
                 self.stopped = Some(self.since);
                 self.pill(Pill::Writing);
-                let id = self.id;
+                let id = self.id.0;
                 if let Err(e) = crate::engine(&self.app).and_then(|e| e.stop_dictation(id).map_err(|e| e.to_string())) {
                     eprintln!("dictation: {e}");
                     self.say(t("err_generic"));
@@ -289,10 +330,9 @@ impl Desk {
             }
             Some(Do::Cancel) => {
                 if let Ok(e) = crate::engine(&self.app) {
-                    let _ = e.cancel_dictation(self.id);
+                    let _ = e.cancel_dictation(self.id.0);
                 }
-                // Whatever is still on its way is about an older one.
-                self.id += 1;
+                self.id.give_up();
                 self.rest();
                 windows::hide_pill(&self.app);
             }
@@ -302,7 +342,7 @@ impl Desk {
     fn start(&mut self) {
         self.since = Instant::now();
         self.until = None;
-        self.id += 1;
+        let id = self.id.next();
         if !paste::allowed() {
             self.keys = Keys::Idle;
             self.trouble(Some(Problem::Access));
@@ -314,7 +354,7 @@ impl Desk {
             self.keys = Keys::Idle;
             return self.say(t("dc_secure"));
         }
-        let d = StartDictation { id: self.id, vocabulary: config::load().dictation.words };
+        let d = StartDictation { id, vocabulary: config::load().dictation.words };
         if let Err(e) = crate::engine(&self.app).and_then(|e| e.start_dictation(&d).map_err(|e| e.to_string())) {
             eprintln!("dictation: {e}");
             self.keys = Keys::Idle;
@@ -387,5 +427,38 @@ impl Desk {
     fn say(&mut self, text: String) {
         self.pill(Pill::Says { text });
         self.until = Some(Instant::now() + Duration::from_millis(2200));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_due_isnt_put_off_by_what_keeps_coming() {
+        // A level every 2 ms, never a quiet moment for the timeout; the limit is 40 ms.
+        let (tx, rx) = channel();
+        std::thread::spawn(move || (0..200).try_for_each(|n| {
+            std::thread::sleep(Duration::from_millis(2));
+            tx.send(n)
+        }));
+        let (began, mut ended) = (Instant::now(), None);
+        attend(&rx, &mut ended, |_| Duration::from_secs(1), |_, x| assert!(x.is_some(), "never idle"), |ended| {
+            if ended.is_none() && began.elapsed() > Duration::from_millis(40) {
+                *ended = Some(began.elapsed());
+            }
+        });
+        assert!(ended.expect("it ended") < Duration::from_millis(200));
+    }
+
+    #[test]
+    fn an_answer_that_comes_too_late_is_about_nothing() {
+        let mut c = Current::default();
+        let first = c.next();
+        assert!(c.is(first));
+        c.give_up();
+        assert!(!c.is(first), "timed out: its text must not be written");
+        let second = c.next();
+        assert!(c.is(second) && !c.is(first));
     }
 }

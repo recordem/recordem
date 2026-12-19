@@ -419,6 +419,7 @@ export const en = {
   m_waits: "Waiting for the connection",
   m_waiting_one: "{count} recording waits for the connection",
   m_waiting_other: "{count} recordings wait for the connection",
+  m_kept: "Some recordings wait on this Mac. They are sent once the person who made them signs in.",
   m_not_saved: "Not saved yet",
   m_none: "Your calls show up here after you record one.",
   m_update_after: "Recordem updates once the call is saved.",

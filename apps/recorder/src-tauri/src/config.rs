@@ -72,6 +72,9 @@ pub struct Config {
     /// The interface's language: "en", "pt", "es"; empty = the system's.
     #[serde(default)]
     pub ui_language: String,
+    /// Who was signed in when recordings began to keep whose they are: the older ones are theirs.
+    #[serde(default)]
+    pub first_person: String,
     #[serde(default)]
     pub dictation: Dictation,
 }
@@ -181,6 +184,21 @@ impl Config {
     pub fn signed_in(&self) -> bool {
         !self.api_url.is_empty() && !self.refresh_token.is_empty()
     }
+
+    /// Who is signed in, where: the server, the workspace and the user the access token is for. Read from the token
+    /// itself, so it is known offline and after it expired. None when nobody is.
+    pub fn person(&self) -> Option<String> {
+        if !self.signed_in() {
+            return None;
+        }
+        let claims = recordem_desktop::token_claims(&self.access_token).unwrap_or_default();
+        let claim = |k: &str| claims.get(k).and_then(|v| v.as_str()).unwrap_or_default().to_string();
+        let who = match claim("sub") {
+            s if s.is_empty() => self.account.clone(),
+            s => s,
+        };
+        Some(format!("{} {} {who}", self.api_url.trim_end_matches('/'), claim("workspace")))
+    }
 }
 
 /// Changes the settings. The tokens renew on their own while the window saves what was clicked: one change at a time,
@@ -220,5 +238,20 @@ mod tests {
         assert_eq!(old.dictation, Dictation { on: false, shortcut: "Alt+Space".into(), fillers: true, words: String::new() });
         let older: Config = serde_json::from_str(r#"{"refresh_token":"r"}"#).unwrap();
         assert_eq!(older.asr_final, "whisper", "from before there was a choice");
+    }
+
+    #[test]
+    fn a_person_is_a_user_of_a_workspace_of_a_server() {
+        use base64::Engine;
+        let token = |sub: &str, ws: &str, exp: i64| format!("x.{}.x", base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(format!(r#"{{"sub":"{sub}","workspace":"{ws}","exp":{exp}}}"#)));
+        let at = |api: &str, access: String| serde_json::from_value::<Config>(serde_json::json!({ "api_url": api, "refresh_token": "r", "access_token": access })).unwrap();
+        let ana = at("https://a", token("ana", "w", 1)).person();
+        assert_eq!(at("https://a/", token("ana", "w", 2)).person(), ana, "the same with a renewed token");
+        assert_ne!(at("https://a", token("bia", "w", 1)).person(), ana);
+        assert_ne!(at("https://a", token("ana", "other", 1)).person(), ana);
+        assert_ne!(at("https://b", token("ana", "w", 1)).person(), ana);
+        let mut out = at("https://a", token("ana", "w", 1));
+        crate::oauth::forget(&mut out);
+        assert_eq!(out.person(), None);
     }
 }

@@ -101,6 +101,28 @@ struct Known {
     call: Call,
     meeting_id: Option<String>,
     title: Option<String>,
+    /// Who recorded it (config.rs, `person`), kept with it by the engine too. None: from before it was kept.
+    person: Option<String>,
+}
+
+impl Known {
+    /// It is sent as whoever recorded it, and shown to nobody else.
+    fn belongs_to(&self, p: &Person) -> bool {
+        p.now.as_deref() == Some(self.person.as_deref().unwrap_or(&p.first))
+    }
+}
+
+/// Who is signed in now, and whose the recordings without an owner are.
+#[derive(Debug, Clone, Default, PartialEq)]
+struct Person {
+    now: Option<String>,
+    first: String,
+}
+
+impl Person {
+    fn of(c: &config::Config) -> Person {
+        Person { now: c.person(), first: c.first_person.clone() }
+    }
 }
 
 /// The recording going on.
@@ -160,6 +182,42 @@ struct Inner {
     models_error: Option<String>,
     /// Quitting once the recording is closed.
     quitting: bool,
+    /// Whose meetings these are.
+    person: Person,
+}
+
+impl Inner {
+    /// Follows the sign-in: what was asked of the server for one person, or tells of their meetings, isn't there for the
+    /// next. Their recordings stay (`known`, `jobs`, and the files), out of sight and unsent until they are back.
+    fn follow(&mut self, p: Person) {
+        if self.person == p {
+            return;
+        }
+        if self.person.now != p.now {
+            self.recent.clear();
+            self.recent_at = None;
+            self.cards.retain(|(c, _)| !matches!(c, Card::Notes { .. } | Card::Failed { .. } | Card::Silent { .. }));
+            self.asked = None;
+            self.last = None;
+        }
+        self.person = p;
+    }
+
+    fn mine(&self, id: &str) -> bool {
+        self.known.get(id).is_some_and(|k| k.belongs_to(&self.person))
+    }
+
+    /// What may be shown of a recording's name.
+    fn title(&self, id: &str) -> Option<String> {
+        self.known.get(id).filter(|k| k.belongs_to(&self.person))?.title.clone()
+    }
+
+    /// The server's list, asked for as `person`: too late if it's another by now.
+    fn take_recent(&mut self, list: Vec<api::Meeting>, person: &Person) {
+        if self.person == *person {
+            self.recent = list;
+        }
+    }
 }
 
 #[derive(Default)]
@@ -222,6 +280,23 @@ fn settings(c: &config::Config) -> Settings {
         share_reader_dumps: Some(c.share_reader_dumps),
         self_name: Some(c.account.clone()),
         detect: Some(true),
+    }
+}
+
+/// The app's state, about whoever is signed in now.
+fn inner(s: &AppState) -> std::sync::MutexGuard<'_, Inner> {
+    let mut i = s.inner.lock().unwrap();
+    i.follow(Person::of(&config::load()));
+    i
+}
+
+/// Who was signed in when this version came is whose the recordings without an owner are.
+fn note_first_person() {
+    if config::load().first_person.is_empty()
+        && let Some(p) = config::load().person()
+        && let Err(e) = config::update(|c| c.first_person = p)
+    {
+        eprintln!("first person not saved: {e}");
     }
 }
 
@@ -350,9 +425,9 @@ enum CardView {
 
 fn card(app: &AppHandle) -> Option<CardView> {
     let s = app.state::<Shared>();
-    let i = s.inner.lock().unwrap();
+    let i = inner(&s);
     if let Some(a) = &i.asked {
-        let saved = i.last.as_ref().filter(|(_, t)| i.recording.is_none() && t.elapsed() < Duration::from_secs(15 * 60)).map(|(id, _)| i.known.get(id).and_then(|k| k.title.clone()));
+        let saved = i.last.as_ref().filter(|(_, t)| i.recording.is_none() && t.elapsed() < Duration::from_secs(15 * 60)).map(|(id, _)| i.title(id));
         return Some(CardView::Call { name: a.call.name(), call: a.call.clone(), matches: a.matches.clone(), saved });
     }
     // The rest waits for the end of the call: nothing in it can't.
@@ -366,10 +441,19 @@ fn card(app: &AppHandle) -> Option<CardView> {
     update::offered(app).map(|version| CardView::Update { version })
 }
 
+/// Puts up a card about a recording, for the one who made it.
+fn tell_about(app: &AppHandle, recording_id: &str, c: Card) {
+    let s = app.state::<Shared>();
+    let mine = inner(&s).mine(recording_id);
+    if mine {
+        tell(app, c);
+    }
+}
+
 /// Puts up a card, unless it's already there; what went wrong before what went well.
 fn tell(app: &AppHandle, c: Card) {
     let s = app.state::<Shared>();
-    let mut i = s.inner.lock().unwrap();
+    let mut i = inner(&s);
     if !i.cards.iter().any(|(x, _)| *x == c) {
         if matches!(c, Card::Notes { .. }) { i.cards.push((c, Instant::now())) } else { i.cards.insert(0, (c, Instant::now())) }
     }
@@ -397,6 +481,8 @@ struct View {
     recording: Option<RecordingView>,
     recent: Vec<Row>,
     waiting: usize,
+    /// Nobody is signed in, and recordings wait for whoever made them.
+    kept: bool,
     blind: Option<Item>,
     card: Option<CardView>,
     /// A newer version, when there is one.
@@ -426,11 +512,11 @@ async fn state(app: AppHandle) -> View {
     let blind = blind(&app);
     let permissions = if step == Step::Permissions { permissions(&app).iter().filter(|i| i.required || i.permission == Permission::Accessibility).map(item).collect() } else { vec![] };
     let card = card(&app);
-    let i = s.inner.lock().unwrap();
+    let i = inner(&s);
     let recording = i.recording.as_ref().map(|r| {
         let k = i.known.get(&r.id);
         RecordingView {
-            title: k.and_then(|k| k.title.clone()),
+            title: i.title(&r.id),
             app_name: k.and_then(|k| k.call.app_name.clone()),
             started_at: r.started_at.clone(),
             has_call: k.is_some_and(|k| k.call.app_id.is_some()),
@@ -452,7 +538,9 @@ async fn state(app: AppHandle) -> View {
         models: ModelsState { done, total, error: i.models_error.clone() },
         recording,
         recent: rows(&i),
-        waiting: i.jobs.waiting(),
+        waiting: i.jobs.waiting(|id| i.mine(id)),
+        // Signed out: whoever signs in should know they are there.
+        kept: i.person.now.is_none() && i.jobs.all().any(|(_, s)| matches!(s, Stage::Waiting { .. })),
         blind: blind.filter(|_| !c.unnamed || !c.onboarded),
         card,
         update: update::available(),
@@ -472,7 +560,7 @@ fn rows(i: &Inner) -> Vec<Row> {
                 Stage::Waiting { tries: 1.., .. } => "waiting",
                 _ => "soon",
             };
-            Some((id, i.known.get(id)?, state))
+            Some((id, i.known.get(id).filter(|k| k.belongs_to(&i.person))?, state))
         })
         .collect();
     let mut out: Vec<Row> = jobs
@@ -492,18 +580,19 @@ fn rows(i: &Inner) -> Vec<Row> {
 /// The server's list again, when it may have changed and somebody is looking.
 fn refresh_recent(app: &AppHandle, older_than: Duration) {
     let s = app.state::<Shared>();
+    let c = config::load();
     {
-        let mut i = s.inner.lock().unwrap();
-        if i.recent_at.is_some_and(|t| t.elapsed() < older_than) || !config::load().signed_in() {
+        let mut i = inner(&s);
+        if i.recent_at.is_some_and(|t| t.elapsed() < older_than) || !c.signed_in() {
             return;
         }
         i.recent_at = Some(Instant::now());
     }
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
-        match api::recent(&config::load(), 8).await {
+        match api::recent(&c, 8).await {
             Ok(list) => {
-                app.state::<Shared>().inner.lock().unwrap().recent = list;
+                inner(&app.state::<Shared>()).take_recent(list, &Person::of(&c));
                 changed(&app);
             }
             Err(e) => eprintln!("recent meetings: {e}"),
@@ -674,7 +763,6 @@ async fn login(app: AppHandle, api_url: Option<String>, auth_url: Option<String>
 #[tauri::command]
 fn logout(app: AppHandle) -> Result<(), String> {
     oauth::sign_out().map_err(failed("err_generic"))?;
-    app.state::<Shared>().inner.lock().unwrap().recent.clear();
     dictation::send(dictation::In::Settings);
     changed(&app);
     Ok(())
@@ -687,6 +775,7 @@ async fn signed_in(app: &AppHandle) -> anyhow::Result<String> {
         let _ = oauth::sign_out();
         return Err(e);
     }
+    note_first_person();
     let who = oauth::who(&c).await.unwrap_or_default();
     let c = config::update(|c| c.account = who)?;
     configure_engine(app, &c);
@@ -906,8 +995,8 @@ fn sure(matches: &[Match]) -> Option<Match> {
     }
 }
 
-async fn look_up(call: &Call) -> anyhow::Result<Vec<Match>> {
-    api::context(&config::load(), &api::ContextRequest { at: now(), url: call.url.as_deref(), app: call.app.as_deref(), title: call.title.as_deref() }).await
+async fn look_up(c: &config::Config, call: &Call) -> anyhow::Result<Vec<Match>> {
+    api::context(c, &api::ContextRequest { at: now(), url: call.url.as_deref(), app: call.app.as_deref(), title: call.title.as_deref() }).await
 }
 
 /// A call the engine noticed. It says so once per call, so it is asked about whatever else is going on: the last call
@@ -930,7 +1019,7 @@ fn on_call(app: &AppHandle, window: Window) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let call = Call::of(&window);
-        let matches = look_up(&call).await.unwrap_or_else(|e| {
+        let matches = look_up(&config::load(), &call).await.unwrap_or_else(|e| {
             eprintln!("couldn't look up this call: {e}");
             vec![]
         });
@@ -938,7 +1027,7 @@ fn on_call(app: &AppHandle, window: Window) {
         let st = app.state::<Shared>();
         {
             // Only if it's still being asked about.
-            let mut i = st.inner.lock().unwrap();
+            let mut i = inner(&st);
             let Some(a) = i.asked.as_mut().filter(|a| a.call.window_id == call.window_id) else { return };
             a.matches = Some(matches);
         }
@@ -997,7 +1086,9 @@ async fn begin_one(app: &AppHandle, call: Call, picked: Option<Match>) -> anyhow
         }
         anyhow::ensure!(!st.recording(), "the last recording didn't stop");
     }
+    let cfg = config::load();
     let title = picked.as_ref().and_then(|m| m.title.clone()).or_else(|| call.name());
+    let person = cfg.person();
     let now_button = call.window_id.is_none();
     let meeting_id = picked.map(|m| m.meeting_id);
     let id = uuid::Uuid::new_v4().to_string();
@@ -1006,7 +1097,7 @@ async fn begin_one(app: &AppHandle, call: Call, picked: Option<Match>) -> anyhow
         window_id: String::new(),
         upload_token: None,
         recording_id: Some(id.clone()),
-        metadata: serde_json::json!({ "meeting_id": meeting_id, "title": title }),
+        metadata: serde_json::json!({ "meeting_id": meeting_id, "title": title, "person": person }),
     };
     // It starts right away, before the server answers: its upload token follows (register), and offline it waits.
     let wanted = call.window_id.clone();
@@ -1025,13 +1116,13 @@ async fn begin_one(app: &AppHandle, call: Call, picked: Option<Match>) -> anyhow
     {
         let mut i = st.inner.lock().unwrap();
         i.asked = None;
-        i.recording = Some(Recorded { id: id.clone(), window_id, started_at: started_at.clone(), live: config::load().live, speaking: vec![], register_at: Some(u64::MAX) });
-        i.known.insert(id.clone(), Known { started_at, call: call.clone(), meeting_id, title });
+        i.recording = Some(Recorded { id: id.clone(), window_id, started_at: started_at.clone(), live: cfg.live, speaking: vec![], register_at: Some(u64::MAX) });
+        i.known.insert(id.clone(), Known { started_at, call: call.clone(), meeting_id, title, person });
     }
     let (app2, id2) = (app.clone(), id.clone());
     tauri::async_runtime::spawn(async move {
         if now_button
-            && let Ok(matches) = look_up(&call).await
+            && let Ok(matches) = look_up(&cfg, &call).await
             && let Some(m) = sure(&matches)
             && let Some(k) = app2.state::<Shared>().inner.lock().unwrap().known.get_mut(&id2)
         {
@@ -1057,14 +1148,16 @@ async fn known(app: &AppHandle, id: &str) -> anyhow::Result<Known> {
 /// A recording an earlier run left behind, as the engine kept it.
 fn left_behind(p: &recordem_desktop::Pending) -> Known {
     let s = |k: &str| p.metadata.get(k).and_then(|v| v.as_str()).map(String::from);
-    Known { started_at: p.started_at.clone(), call: Call { window_id: None, ..Call::of(&p.window) }, meeting_id: s("meeting_id"), title: s("title") }
+    Known { started_at: p.started_at.clone(), call: Call { window_id: None, ..Call::of(&p.window) }, meeting_id: s("meeting_id"), title: s("title"), person: s("person") }
 }
 
 /// Creates the recording on the server (idempotent by id) with an upload token, and hands the token to the engine,
-/// which sends with it. Also how a recording whose token expired gets a fresh one.
+/// which sends with it. Also how a recording whose token expired gets a fresh one. Only as the person who recorded it:
+/// with someone else signed in it waits (and `api` refuses when that changes on the way).
 async fn register(app: &AppHandle, id: &str) -> anyhow::Result<()> {
     let k = known(app, id).await?;
     let cfg = config::load();
+    anyhow::ensure!(k.belongs_to(&Person::of(&cfg)), "recorded by someone else: it waits for them to sign in");
     let r = api::create(&cfg, &api::NewRecording {
         id,
         meeting_id: k.meeting_id.as_deref(),
@@ -1121,17 +1214,19 @@ fn every_second(app: &AppHandle) {
     let st = app.state::<Shared>();
     let at = st.clock();
     let (due, live) = {
-        let mut i = st.inner.lock().unwrap();
+        let mut guard = inner(&st);
+        let i = &mut *guard;
         let before = i.cards.len();
         i.cards.retain(|(c, since)| !matches!(c, Card::Notes { .. }) || since.elapsed() < NOTES_CARD);
         if i.cards.len() != before {
             changed(app);
         }
-        let live = i.recording.as_mut().filter(|r| r.register_at.is_some_and(|t| t <= at)).map(|r| {
+        let mine = |id: &str| i.known.get(id).is_some_and(|k| k.belongs_to(&i.person));
+        let live = i.recording.as_mut().filter(|r| r.register_at.is_some_and(|t| t <= at) && mine(&r.id)).map(|r| {
             r.register_at = Some(u64::MAX);
             r.id.clone()
         });
-        (if config::load().signed_in() { i.jobs.due(at) } else { vec![] }, live)
+        (i.jobs.due(at, mine), live)
     };
     for id in live.into_iter().chain(due.iter().filter_map(|d| if let Due::Send(id) = d { Some(id.clone()) } else { None })) {
         let app = app.clone();
@@ -1157,7 +1252,7 @@ async fn look_for_notes(app: AppHandle, id: String) {
     };
     if found && let Some(meeting_id) = k.meeting_id {
         let title = api::meeting(&c, &meeting_id).await.ok().and_then(|m| m.title).or(k.title);
-        tell(&app, Card::Notes { meeting_id, title });
+        tell_about(&app, &id, Card::Notes { meeting_id, title });
         refresh_recent(&app, Duration::ZERO);
     }
 }
@@ -1391,13 +1486,13 @@ fn on_event(app: &AppHandle, e: Event) {
         Event::CaptureEnded { recording_id, .. } => closed(app, &recording_id),
         Event::RecordingEnded { recording_id, silent, error, .. } => {
             closed(app, &recording_id);
-            let title = st.inner.lock().unwrap().known.get(&recording_id).and_then(|k| k.title.clone());
+            let title = inner(&st).title(&recording_id);
             if let Some(e) = error {
                 eprintln!("recording {recording_id}: {e}");
                 st.inner.lock().unwrap().jobs.failed(&recording_id);
-                tell(app, Card::Failed { recording_id, title });
+                tell_about(app, &recording_id.clone(), Card::Failed { recording_id, title });
             } else if let Some(side) = silent {
-                tell(app, Card::Silent { side, title });
+                tell_about(app, &recording_id, Card::Silent { side, title });
             }
         }
         Event::UploadStatus { recording_id, status, error, .. } => on_upload(app, recording_id, status, error),
@@ -1480,10 +1575,10 @@ fn engine_gone(app: &AppHandle) {
         if let Some(r) = &rec {
             i.jobs.failed(&r.id);
         }
-        rec.map(|r| (i.known.get(&r.id).and_then(|k| k.title.clone()), r.id))
+        rec.map(|r| (i.title(&r.id), r.id))
     };
     if let Some((title, recording_id)) = rec {
-        tell(app, Card::Failed { recording_id, title });
+        tell_about(app, &recording_id.clone(), Card::Failed { recording_id, title });
     }
     changed(app);
 }
@@ -1498,7 +1593,7 @@ fn on_named(app: &AppHandle, window: Window) {
         let Some(id) = i.recording.as_ref().filter(|r| r.window_id == window.id).map(|r| r.id.clone()) else { return };
         let Some(k) = i.known.get_mut(&id).filter(|k| k.title.is_none()) else { return };
         k.title = Some(title.clone());
-        k.meeting_id.clone()
+        k.meeting_id.clone().filter(|_| i.mine(&id))
     };
     changed(app);
     if let Some(m) = meeting_id {
@@ -1530,7 +1625,7 @@ fn on_upload(app: &AppHandle, id: String, status: UploadStatus, error: Option<St
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
             let title = known(&app, &id).await.ok().and_then(|k| k.title);
-            tell(&app, Card::Failed { recording_id: id, title });
+            tell_about(&app, &id.clone(), Card::Failed { recording_id: id, title });
         });
     } else if moved {
         // Transcribing says how far it is every second: only a change of step is news.
@@ -1549,7 +1644,7 @@ async fn resume(app: AppHandle) {
         let mut i = st.inner.lock().unwrap();
         for p in pending.iter().filter(|p| p.ended_at.is_some()) {
             i.known.entry(p.recording_id.clone()).or_insert_with(|| left_behind(p));
-            if p.needs_token && !matches!(i.jobs.stage(&p.recording_id), Some(Stage::Transcribing | Stage::Sending)) {
+            if p.needs_token && !matches!(i.jobs.stage(&p.recording_id), Some(Stage::Transcribing | Stage::Sending { .. })) {
                 i.jobs.status(&p.recording_id, UploadStatus::Waiting, at);
             }
         }
@@ -1600,6 +1695,7 @@ pub fn run() {
             // Lives in the menu bar only (no Dock icon).
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             config::first_run(best_model);
+            note_first_person();
             let cfg = config::load();
             i18n::pick(&cfg.ui_language);
             tray::build(&handle)?;
@@ -1693,7 +1789,7 @@ mod tests {
 
     #[test]
     fn recent_calls_have_each_call_once_with_what_is_happening_to_it() {
-        let mut i = Inner { recent: vec![meeting("sent", "2026-12-19T13:00:00Z"), meeting("old", "2026-12-18T09:00:00Z"), meeting("now", "2026-12-19T15:00:00Z")], ..Default::default() };
+        let mut i = Inner { recent: vec![meeting("sent", "2026-12-19T13:00:00Z"), meeting("old", "2026-12-18T09:00:00Z"), meeting("now", "2026-12-19T15:00:00Z")], person: person("ana", "ana"), ..Default::default() };
         i.known.insert("r1".into(), known("Launch review", Some("sent"), "2026-12-19T13:00:00Z"));
         i.known.insert("r2".into(), known("Offline call", None, "2026-12-19T14:00:00Z"));
         i.known.insert("r3".into(), known("Going on", Some("now"), "2026-12-19T15:00:00Z"));
@@ -1702,6 +1798,53 @@ mod tests {
         i.recording = Some(Recorded { id: "r3".into(), window_id: "w".into(), started_at: String::new(), live: true, speaking: vec![], register_at: None });
         let got: Vec<_> = rows(&i).into_iter().map(|r| (r.title.unwrap(), r.state)).collect();
         assert_eq!(got, [("Offline call".into(), Some("waiting")), ("sent".into(), Some("soon")), ("old".to_string(), None)]);
+    }
+
+    fn person(now: &str, first: &str) -> Person {
+        Person { now: Some(now.into()).filter(|n: &String| !n.is_empty()), first: first.into() }
+    }
+
+    #[test]
+    fn the_next_person_sees_and_sends_nothing_of_the_last() {
+        let mut i = Inner::default();
+        i.follow(person("ana", "ana"));
+        let of = |who: Option<&str>, title: &str, meeting| Known { person: who.map(String::from), ..known(title, meeting, "2026-12-19T13:00:00Z") };
+        i.known.insert("sent".into(), of(Some("ana"), "Her review", Some("m1")));
+        i.known.insert("waiting".into(), of(Some("ana"), "Her offline call", None));
+        i.known.insert("old".into(), of(None, "From before owners were kept", None));
+        i.jobs.status("sent", UploadStatus::Done, 0);
+        i.jobs.unsent("waiting", 0);
+        i.jobs.unsent("old", 0);
+        i.last = Some(("sent".into(), Instant::now()));
+        i.cards = vec![(Card::Notes { meeting_id: "m1".into(), title: Some("Her review".into()) }, Instant::now()), (Card::SignIn, Instant::now())];
+        i.take_recent(vec![meeting("m1", "2026-12-19T13:00:00Z")], &person("ana", "ana"));
+        assert_eq!(rows(&i).len(), 3);
+
+        // Signed out, then someone else in, with her last request for the list still on its way.
+        for who in ["", "bia"] {
+            i.follow(person(who, "ana"));
+            i.take_recent(vec![meeting("m1", "2026-12-19T13:00:00Z")], &person("ana", "ana"));
+            assert!(rows(&i).is_empty() && i.last.is_none(), "{who}");
+            assert_eq!(i.cards.iter().map(|(c, _)| c).collect::<Vec<_>>(), [&Card::SignIn]);
+            assert!(i.title("sent").is_none());
+            let Inner { jobs, known, person, .. } = &mut i;
+            assert!(jobs.due(9000, |id| known[id].belongs_to(person)).is_empty(), "nothing of hers is sent as {who:?}");
+        }
+        assert_eq!(i.jobs.waiting(|_| true), 2, "and nothing of hers is lost");
+
+        i.follow(person("ana", "ana"));
+        assert_eq!(rows(&i).len(), 3);
+        let Inner { jobs, known, person, .. } = &mut i;
+        assert_eq!(jobs.due(9001, |id| known[id].belongs_to(person)).len(), 3, "back, hers go on");
+    }
+
+    #[test]
+    fn whose_a_recording_is_survives_a_restart() {
+        let p = |metadata| recordem_desktop::Pending { recording_id: "r".into(), window: Window::default(), started_at: String::new(), ended_at: None, needs_token: true, metadata };
+        let hers = left_behind(&p(serde_json::json!({ "title": "T", "person": "ana" })));
+        assert!(hers.belongs_to(&person("ana", "bia")) && !hers.belongs_to(&person("bia", "bia")) && !hers.belongs_to(&person("", "ana")));
+        let old = left_behind(&p(serde_json::json!({ "title": "T" })));
+        assert!(old.belongs_to(&person("ana", "ana")) && !old.belongs_to(&person("bia", "ana")));
     }
 
     #[test]

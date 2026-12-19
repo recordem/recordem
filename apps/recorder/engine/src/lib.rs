@@ -288,7 +288,7 @@ impl Engine {
             anlg_detect::DetectEvent::MicStarted(apps) => {
                 for a in apps {
                     // The call app picked the mic up again: don't stop. Unless what it picked it up for is another call.
-                    let back = self.0.rec.lock().unwrap().as_mut().filter(|r| r.window.app_id.as_ref() == Some(&a.id)).and_then(|r| r.stop_timer.take().map(|t| (t, r.window.clone())));
+                    let back = self.0.rec.lock().unwrap().as_mut().filter(|r| r.window.app_id.as_ref() == Some(&a.id) && !r.stop.is_cancelled()).and_then(|r| r.stop_timer.take().map(|t| (t, r.window.clone())));
                     if let Some((timer, window)) = back {
                         timer.cancel();
                         let (e, app) = (self.clone(), a.clone());
@@ -361,10 +361,9 @@ impl Engine {
         drop(windows);
         // The recorded call's app let go of the mic and a call started in another one: that is the next call, not a
         // reconnection, so the recording ends now instead of going on over it.
-        if w.platform.is_some()
-            && let Some(r) = self.0.rec.lock().unwrap().as_ref().filter(|r| r.stop_timer.is_some() && r.window.id != w.id)
-        {
-            r.stop.cancel();
+        let over = self.0.rec.lock().unwrap().as_ref().filter(|r| w.platform.is_some() && r.stop_timer.is_some() && r.window.id != w.id).map(|r| r.window.id.clone());
+        if let Some(over) = over {
+            let _ = self.stop_recording(&over);
         }
         self.emit(Event::MeetingDetected { window: w });
     }
@@ -491,10 +490,13 @@ impl Engine {
             let meta = update_meta(&dir, |m| m.ended_at = Some(now())).unwrap_or(meta);
             {
                 let mut rec = e.0.rec.lock().unwrap();
-                if let Some(t) = rec.as_mut().and_then(|r| r.stop_timer.take()) {
-                    t.cancel();
-                }
+                let over = rec.as_mut().and_then(|r| r.stop_timer.take()).map(|t| t.cancel());
                 *rec = None;
+                drop(rec);
+                // Stopped from afar (the portal) while the app had already let go of the mic: as in `stop_recording`.
+                if over.is_some() {
+                    e.close_window(&window.id);
+                }
             }
             e.emit(Event::CaptureEnded { window: window.clone(), recording_id: meta.id.clone() });
             let _ = tokio::task::spawn_blocking(move || voices.join()).await;
@@ -570,7 +572,16 @@ impl Engine {
     }
 
     pub fn stop_recording(&self, window_id: &str) -> anyhow::Result<()> {
-        self.with_rec(window_id, |r| r.stop.cancel())
+        let over = self.with_rec(window_id, |r| {
+            r.stop.cancel();
+            r.stop_timer.take().map(|t| t.cancel()).is_some()
+        })?;
+        // The call app had let go of the mic, so its call is over too. Nobody else would close the window any more, and
+        // while it is there that app's next call goes unnoticed.
+        if over {
+            self.close_window(window_id);
+        }
+        Ok(())
     }
 
     pub fn pause_recording(&self, window_id: &str) -> anyhow::Result<()> {
@@ -989,6 +1000,41 @@ mod tests {
             assert!(m.ended_at.is_some() && m.upload_token.is_some());
         }
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Recording `app`'s call, which let go of the microphone a moment ago.
+    fn in_grace(e: &Engine, app: &str) -> (Window, CancellationToken) {
+        let w = e.new_window(Window { app_id: Some(app.into()), platform: Some("zoom".into()), ..Default::default() });
+        let stop = CancellationToken::new();
+        *e.0.rec.lock().unwrap() = Some(Rec { id: "r".into(), window: w.clone(), stop: stop.clone(), token: Default::default(), muted: Default::default(), paused: Default::default(), stop_timer: Some(CancellationToken::new()) });
+        (w, stop)
+    }
+
+    #[tokio::test]
+    async fn an_app_whose_recording_ended_in_the_grace_gets_its_next_call_noticed() {
+        let said: Arc<Mutex<Vec<String>>> = Default::default();
+        let heard = said.clone();
+        let e = Engine::new(move |ev| match ev {
+            Event::MeetingClosed { window } => heard.lock().unwrap().push(format!("closed {}", window.id)),
+            Event::MeetingDetected { window } => heard.lock().unwrap().push(format!("detected {}", window.id)),
+            _ => {}
+        });
+        // A call in another app takes over.
+        let (zoom, stop) = in_grace(&e, "us.zoom.xos");
+        let meet = e.new_window(Window { app_id: Some("com.google.Chrome".into()), platform: Some("google_meet".into()), ..Default::default() });
+        e.detected(meet.clone());
+        assert!(stop.is_cancelled());
+        assert_eq!(*said.lock().unwrap(), [format!("closed {}", zoom.id), format!("detected {}", meet.id)]);
+        assert!(e.windows_of("us.zoom.xos").is_empty(), "or its next call would be taken for this one");
+        // The person stops it.
+        let (zoom, stop) = in_grace(&e, "us.zoom.xos");
+        e.stop_recording(&zoom.id).unwrap();
+        assert!(stop.is_cancelled() && e.windows_of("us.zoom.xos").is_empty());
+        // Stopped in the middle of the call, its window stays until the app lets go.
+        let (zoom, _) = in_grace(&e, "us.zoom.xos");
+        e.0.rec.lock().unwrap().as_mut().unwrap().stop_timer = None;
+        e.stop_recording(&zoom.id).unwrap();
+        assert_eq!(e.windows_of("us.zoom.xos").len(), 1);
     }
 
     /// Two calls back to back, as `run` leaves them: the first winds down (its token arriving then must not start its

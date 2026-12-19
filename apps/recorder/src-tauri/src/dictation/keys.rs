@@ -1,6 +1,10 @@
 // What the shortcut means: held, it listens until it goes up; tapped, until the next tap. Esc gives up.
 use std::time::{Duration, Instant};
 
+/// A dictation this long was forgotten on.
+const LONGEST: Duration = Duration::from_secs(10 * 60);
+/// The engine should have answered by then, even with a long one on a slow Mac.
+const ANSWER: Duration = Duration::from_secs(90);
 /// Held shorter than this, it was a tap.
 const HOLD: Duration = Duration::from_millis(350);
 
@@ -11,6 +15,13 @@ pub enum Do {
     Stop,
     /// Forget it.
     Cancel,
+}
+
+/// What went on for too long.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Late {
+    Listening,
+    Writing,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -34,6 +45,16 @@ pub enum Next {
 impl Keys {
     pub fn listening(&self) -> bool {
         matches!(self, Keys::Held(_) | Keys::Tapped)
+    }
+
+    /// Whether the step that began `ago` should have ended by now. Asked after everything that happens, not only when
+    /// nothing does: while listening, the voice's level comes many times a second.
+    pub fn late(&self, ago: Duration) -> Option<Late> {
+        match self {
+            Keys::Idle => None,
+            Keys::Writing(_) => (ago > ANSWER).then_some(Late::Writing),
+            _ => (ago > LONGEST).then_some(Late::Listening),
+        }
     }
 
     pub fn press(&mut self, now: Instant) -> Option<Do> {
@@ -139,6 +160,16 @@ mod tests {
             assert_eq!(k, Keys::Idle);
         }
         assert_eq!(play(&[(0, 'e')]).0, [None], "with nothing going on, Esc isn't ours");
+    }
+
+    #[test]
+    fn one_forgotten_on_ends_by_itself() {
+        let s = Duration::from_secs;
+        for k in [Keys::Tapped, Keys::Held(Instant::now())] {
+            assert_eq!((k.late(s(600)), k.late(s(601))), (None, Some(Late::Listening)));
+        }
+        assert_eq!((Keys::Writing(None).late(s(90)), Keys::Writing(None).late(s(91))), (None, Some(Late::Writing)));
+        assert_eq!(Keys::Idle.late(s(100_000)), None);
     }
 
     #[test]

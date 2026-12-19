@@ -11,10 +11,15 @@ const NOTES: [u64; 12] = [4, 4, 6, 10, 15, 20, 30, 60, 120, 300, 600, 1200];
 /// A try that hasn't said how it went by then is made again.
 const LOST: u64 = 180;
 
+fn wait(tries: usize) -> u64 {
+    RETRY[(tries - 1).min(RETRY.len() - 1)]
+}
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum Stage {
     Transcribing,
-    Sending,
+    /// Once more after `tries` that failed: how long the next wait is depends on it.
+    Sending { tries: usize },
     /// It needs a token from the server: with the server out of reach, it waits for the next try.
     Waiting { tries: usize, next: u64 },
     /// Needs the person: trying again by itself would fail the same way.
@@ -65,16 +70,16 @@ impl Jobs {
     pub fn status(&mut self, id: &str, status: UploadStatus, now: u64) -> bool {
         let before = self.stage(id).cloned();
         let tries = match before {
-            Some(Stage::Waiting { tries, .. }) => tries,
+            Some(Stage::Waiting { tries, .. } | Stage::Sending { tries }) => tries,
             _ => 0,
         };
         match status {
             UploadStatus::Transcribing => self.set(id, Stage::Transcribing),
-            UploadStatus::Uploading => self.set(id, Stage::Sending),
-            UploadStatus::Waiting => self.set(id, Stage::Waiting { tries, next: now + if tries == 0 { 0 } else { RETRY[(tries - 1).min(RETRY.len() - 1)] } }),
+            UploadStatus::Uploading => self.set(id, Stage::Sending { tries }),
+            UploadStatus::Waiting => self.set(id, Stage::Waiting { tries, next: now + if tries == 0 { 0 } else { wait(tries) } }),
             UploadStatus::Done => self.set(id, Stage::Sent { looks: 0, next: now + NOTES[0] }),
             // Sending it is tried again; what couldn't be transcribed would fail the same way.
-            UploadStatus::Failed if matches!(before, Some(Stage::Sending)) => self.set(id, Stage::Waiting { tries: 1, next: now + RETRY[0] }),
+            UploadStatus::Failed if matches!(before, Some(Stage::Sending { .. })) => self.set(id, Stage::Waiting { tries: tries + 1, next: now + wait(tries + 1) }),
             UploadStatus::Failed => {
                 self.set(id, Stage::Failed);
                 return before != Some(Stage::Failed);
@@ -86,10 +91,10 @@ impl Jobs {
     /// The server couldn't be reached for its token.
     pub fn unsent(&mut self, id: &str, now: u64) {
         let tries = match self.stage(id) {
-            Some(Stage::Waiting { tries, .. }) => tries + 1,
+            Some(Stage::Waiting { tries, .. } | Stage::Sending { tries }) => tries + 1,
             _ => 1,
         };
-        self.set(id, Stage::Waiting { tries, next: now + RETRY[(tries - 1).min(RETRY.len() - 1)] });
+        self.set(id, Stage::Waiting { tries, next: now + wait(tries) });
     }
 
     /// Everything waiting is tried now: they signed in, or asked for it.
@@ -101,10 +106,11 @@ impl Jobs {
         }
     }
 
-    /// What to do now. Each is handed out once: the next time it is due is after its answer, or long after if none comes.
-    pub fn due(&mut self, now: u64) -> Vec<Due> {
+    /// What to do now, for the recordings that are `mine` (the signed-in person's; another's stay as they are). Each is
+    /// handed out once: the next time it is due is after its answer, or long after if none comes.
+    pub fn due(&mut self, now: u64, mine: impl Fn(&str) -> bool) -> Vec<Due> {
         let mut out = vec![];
-        for (id, s) in &mut self.0 {
+        for (id, s) in self.0.iter_mut().filter(|(id, _)| mine(id)) {
             match s {
                 Stage::Waiting { next, .. } if *next <= now => {
                     *next = now + LOST;
@@ -136,11 +142,11 @@ impl Jobs {
 
     /// The engine is at work on one: no restart now.
     pub fn working(&self) -> bool {
-        self.0.iter().any(|(_, s)| matches!(s, Stage::Transcribing | Stage::Sending))
+        self.0.iter().any(|(_, s)| matches!(s, Stage::Transcribing | Stage::Sending { .. }))
     }
 
-    pub fn waiting(&self) -> usize {
-        self.0.iter().filter(|(_, s)| matches!(s, Stage::Waiting { tries: 1.., .. })).count()
+    pub fn waiting(&self, mine: impl Fn(&str) -> bool) -> usize {
+        self.0.iter().filter(|(id, s)| matches!(s, Stage::Waiting { tries: 1.., .. }) && mine(id)).count()
     }
 }
 
@@ -155,15 +161,15 @@ mod tests {
         j.ended("a");
         assert!(!j.status("a", U::Transcribing, 0) && j.working());
         assert!(!j.status("a", U::Waiting, 10));
-        assert_eq!(j.due(10), [Due::Send("a".into())]);
-        assert_eq!(j.due(11), [], "handed out once");
+        assert_eq!(j.due(10, |_| true), [Due::Send("a".into())]);
+        assert_eq!(j.due(11, |_| true), [], "handed out once");
         j.status("a", U::Uploading, 12);
         j.status("a", U::Done, 20);
         assert!(!j.working());
-        assert_eq!(j.due(20), []);
-        assert_eq!(j.due(24), [Due::Notes("a".into())]);
+        assert_eq!(j.due(20, |_| true), []);
+        assert_eq!(j.due(24, |_| true), [Due::Notes("a".into())]);
         j.looked("a", false, 25);
-        assert_eq!(j.due(29), [Due::Notes("a".into())]);
+        assert_eq!(j.due(29, |_| true), [Due::Notes("a".into())]);
         j.looked("a", true, 29);
         assert_eq!(j.stage("a"), None);
     }
@@ -180,7 +186,7 @@ mod tests {
         assert!(matches!(j.stage("first"), Some(Stage::Sent { .. })));
         assert_eq!(j.stage("second"), Some(&Stage::Transcribing));
         assert!(j.status("second", U::Failed, 80), "what can't be transcribed is said");
-        assert_eq!(j.due(80), [Due::Notes("first".into())]);
+        assert_eq!(j.due(80, |_| true), [Due::Notes("first".into())]);
     }
 
     #[test]
@@ -188,17 +194,46 @@ mod tests {
         let mut j = Jobs::default();
         j.status("a", U::Uploading, 0);
         assert!(!j.status("a", U::Failed, 0), "no card: nobody has to do anything");
-        assert_eq!(j.waiting(), 1);
+        assert_eq!(j.waiting(|_| true), 1);
         let (mut at, mut waits) = (0, vec![]);
         for _ in 0..8 {
-            let next = (at..).find(|t| !j.due(*t).is_empty()).unwrap();
+            let next = (at..).find(|t| !j.due(*t, |_| true).is_empty()).unwrap();
             waits.push(next - at);
             at = next;
             j.unsent("a", at);
         }
         assert_eq!(waits, [15, 30, 60, 120, 300, 600, 600, 600]);
         j.hurry(None, at);
-        assert_eq!(j.due(at), [Due::Send("a".into())]);
+        assert_eq!(j.due(at, |_| true), [Due::Send("a".into())]);
+    }
+
+    #[test]
+    fn a_server_that_answers_and_then_refuses_is_asked_less_and_less() {
+        let mut j = Jobs::default();
+        j.status("a", U::Uploading, 0);
+        let (mut at, mut waits) = (0, vec![]);
+        for _ in 0..8 {
+            assert!(!j.status("a", U::Failed, at));
+            let next = (at..).find(|t| !j.due(*t, |_| true).is_empty()).unwrap();
+            waits.push(next - at);
+            at = next;
+            // It took the token and began: that isn't having sent it.
+            j.status("a", U::Uploading, at);
+        }
+        assert_eq!(waits, [15, 30, 60, 120, 300, 600, 600, 600]);
+        j.status("a", U::Done, at);
+        assert_eq!(j.waiting(|_| true), 0);
+    }
+
+    #[test]
+    fn someone_elses_recordings_stay_as_they_are() {
+        let mut j = Jobs::default();
+        j.unsent("hers", 0);
+        j.status("his", U::Waiting, 0);
+        j.status("her notes", U::Done, 0);
+        assert_eq!(j.due(5000, |id| id == "his"), [Due::Send("his".into())]);
+        assert_eq!(j.waiting(|id| id == "his"), 0);
+        assert_eq!(j.due(5001, |id| id != "his"), [Due::Send("hers".into()), Due::Notes("her notes".into())], "there when she is back");
     }
 
     #[test]
@@ -208,9 +243,9 @@ mod tests {
         assert!(j.status("a", U::Failed, 0));
         assert!(!j.status("a", U::Failed, 1), "said once");
         j.hurry(None, 2);
-        assert_eq!(j.due(5000), []);
+        assert_eq!(j.due(5000, |_| true), []);
         j.hurry(Some("a"), 5000);
-        assert_eq!(j.due(5000), [Due::Send("a".into())]);
+        assert_eq!(j.due(5000, |_| true), [Due::Send("a".into())]);
     }
 
     #[test]
@@ -219,7 +254,7 @@ mod tests {
         j.status("a", U::Done, 0);
         let mut looks = 0;
         for t in 0..4000 {
-            for d in j.due(t) {
+            for d in j.due(t, |_| true) {
                 assert_eq!(d, Due::Notes("a".into()));
                 looks += 1;
                 j.looked("a", false, t);

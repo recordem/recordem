@@ -37,7 +37,8 @@ function permissionRows(items) {
 const SETUP = {
   sign_in: (s) => `${MARK}
     ${s.onboarded ? `<h1>${t("m_sign_in")}</h1>` : `<h1>${t("o_title")}</h1>${points(["o_1", "o_2", "o_3"])}`}
-    <div class="acts"><button class="btn btn-primary btn-lg" data-do="signin">${t(s.onboarded ? "sign_in" : "o_signin")}</button><p class="hint">${t(waiting ? "o_signin_wait" : "o_signin_sub")}</p></div>${server()}`,
+    <div class="acts"><button class="btn btn-primary btn-lg" data-do="signin">${t(s.onboarded ? "sign_in" : "o_signin")}</button><p class="hint">${t(waiting ? "o_signin_wait" : "o_signin_sub")}</p></div>
+    ${s.kept ? `<div class="notice plain"><div class="body">${t("m_kept")}</div></div>` : ""}${server()}`,
   permissions: (s) => {
     const missing = s.permissions.filter((i) => i.status !== "granted");
     const names = missing.length === 1 && missing[0].id === "accessibility", m = s.models;
