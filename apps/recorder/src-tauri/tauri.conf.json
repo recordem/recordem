@@ -13,11 +13,13 @@
       {
         "label": "main",
         "title": "Recordem",
-        "width": 380,
-        "height": 600,
-        "resizable": false,
+        "width": 820,
+        "height": 620,
+        "resizable": true,
         "visible": false,
-        "alwaysOnTop": false
+        "alwaysOnTop": false,
+        "minWidth": 600,
+        "minHeight": 460
       }
     ],
     "security": {

@@ -5088,6 +5088,8 @@ dependencies = [
  "chrono",
  "dirs 6.0.0",
  "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
  "rand 0.9.4",
  "recordem-desktop",
  "reqwest 0.12.28",
