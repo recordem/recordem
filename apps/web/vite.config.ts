@@ -16,6 +16,7 @@ export default defineConfig(({ mode }) => {
       __AUTH_URL__: JSON.stringify(AUTH_URL),          // where the browser is sent to sign in
       __API_AUDIENCE__: JSON.stringify(API_URL),       // the resource the tokens are for
       __MCP_URL__: JSON.stringify(env.MCP_URL ?? "http://localhost:39414"),   // what agents connect to
+      __SITE_DOMAIN__: JSON.stringify(env.SITE_DOMAIN ?? ""),   // the domain shared with the landing page; "" = there is none
       __API_BASE__: JSON.stringify(env.VITE_API_BASE ?? ""),   // "" = same origin, through the proxy
       // The token endpoint: proxied on the portal's origin in dev; the identity provider's own address in production.
       __TOKEN_URL__: JSON.stringify(env.VITE_TOKEN_URL ?? "/idp/api/auth/oauth2/token"),
