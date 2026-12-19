@@ -38,6 +38,7 @@ const CARDS = {
   update: (c) => card({ glyph: ["ok", ICONS.down], title: t("m_update", { v: c.version }), under: line(t("m_update_sub")), button: button("btn-primary", "update", t(working ? "m_updating" : "m_update_button")) }),
   failed: (c) => card({ glyph: ["warn", ICONS.alert], over: c.title ? esc(c.title) : "", title: t("m_failed"), under: line(t("m_failed_sub")), button: button("", "retry", t("try_again"), `data-name="recordingId" data-arg="${esc(c.recording_id)}"`) }),
   silent: (c) => card({ glyph: ["warn", ICONS.alert], over: c.title ? esc(c.title) : "", title: t(`m_silent_${c.side}`), under: line(t("m_silent_sub")), button: button("", "page", t("s_review"), `data-arg="permissions"`) }),
+  not_allowed: (c, s) => card({ glyph: ["warn", ICONS.alert], title: t("m_not_allowed", { app: s.app }), under: line(t("m_not_allowed_sub")), button: button("btn-primary", "page", t("s_review"), `data-arg="home"`) }),
   sign_in: () => card({ glyph: ["warn", ICONS.user], title: t("m_sign_in"), under: line(t("m_sign_in_sub")), button: button("btn-primary", "login", t("sign_in")) }),
   shortcut: () => card({ glyph: ["warn", ICONS.mic], title: t("dc_taken_card"), under: line(t("dc_shortcut_taken")), button: button("", "page", t("dc_shortcut_change"), `data-arg="dictation"`) }),
   engine: () => card({ glyph: ["warn", ICONS.alert], title: t("m_engine"), under: line(t("m_engine_sub")), button: button("", "quit_app", t("m_quit")) }),

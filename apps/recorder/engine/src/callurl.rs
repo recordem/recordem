@@ -2,8 +2,12 @@
 // browser). The window title gives the Meet code at best; the tab gives the whole link — and Zoom or Teams on the web.
 // Only tabs whose URL is a meeting are used; nothing else from the browser is kept.
 
-/// (url, tab title) of the meeting tabs in the browser `bundle_id`.
+/// (url, tab title) of the meeting tabs in the browser `bundle_id`. None the first time: macOS asks the person then, and a
+/// call can't wait for the answer to be noticed. It is matched by time, as when they refuse.
 pub fn all(bundle_id: &str) -> Vec<(String, String)> {
+    if crate::permissions::asks_first(bundle_id) {
+        return vec![];
+    }
     let (url, title) = if bundle_id == "com.apple.Safari" { ("URL", "name") } else { ("URL", "title") };
     // `character id 9`: inside `tell`, `tab` is the browser's own word for a tab, and comes out as "tab".
     let script = format!(

@@ -45,6 +45,7 @@ body.float { background: transparent; height: auto; overflow: hidden; }
 .rc .chip { min-height: 28px; padding: 0 var(--space-2); border: 1px solid var(--line-strong); border-radius: var(--radius-full); background: var(--surface); font-size: 13px; font-weight: var(--weight-medium); color: var(--text-2); }
 .rc .chip[aria-pressed="true"] { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
 .rc .setting.stack { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-2); }
+.rc .setting.stack > .btn { justify-self: start; }
 .rc .setting .ctl { display: flex; align-items: center; gap: var(--space-2); flex: none; max-width: 100%; }
 .rc .setting .lab > b { font-weight: var(--weight-medium); overflow-wrap: anywhere; }
 .rc .setting .select { max-width: 230px; }

@@ -134,6 +134,8 @@ enum Card {
     Shortcut,
     /// The engine didn't start.
     Engine,
+    /// A call is going on and macOS doesn't let the app hear it.
+    NotAllowed,
 }
 
 impl Card {
@@ -141,7 +143,7 @@ impl Card {
     fn recording(&self) -> Option<&str> {
         match self {
             Card::Notes { recording_id, .. } | Card::Failed { recording_id, .. } | Card::Silent { recording_id, .. } => Some(recording_id),
-            Card::SignIn | Card::Shortcut | Card::Engine => None,
+            Card::SignIn | Card::Shortcut | Card::Engine | Card::NotAllowed => None,
         }
     }
 }
@@ -227,6 +229,10 @@ struct AppState {
     downloads: Mutex<HashMap<String, (u64, u64)>>,
     download_error: Mutex<Option<(String, String)>>,
     perms: Mutex<Vec<PermissionItem>>,
+    /// What macOS allowed when it was last looked at, to notice when it no longer does.
+    allowed: Mutex<Vec<Permission>>,
+    /// A call that couldn't be asked about, for want of a permission: it is once there is one.
+    missed: Mutex<Option<Window>>,
     /// The recording's mic is silence while on (the toggle, or the call's own button); off when a recording starts.
     muted: AtomicBool,
     /// Paused by the person: neither side of the call is recorded until they resume.
@@ -345,6 +351,16 @@ fn can_record(app: &AppHandle) -> bool {
     !all.is_empty() && all.iter().filter(|p| p.required).all(|p| p.status == PermissionStatus::Granted)
 }
 
+/// Notes what macOS says of one permission in `allowed`: true when it was allowed until now.
+fn taken_away(allowed: &mut Vec<Permission>, p: Permission, status: PermissionStatus) -> bool {
+    let had = allowed.contains(&p);
+    allowed.retain(|x| *x != p);
+    if status == PermissionStatus::Granted {
+        allowed.push(p);
+    }
+    had && matches!(status, PermissionStatus::Denied | PermissionStatus::NotRequested)
+}
+
 /// The Accessibility permission, while it is missing: nobody else in a call gets a name without it.
 fn blind(app: &AppHandle) -> Option<Item> {
     permissions(app).iter().find(|i| i.permission == Permission::Accessibility && i.status != PermissionStatus::Granted).map(item)
@@ -455,6 +471,8 @@ struct View {
     version: String,
     /// The interface's language now.
     lang: &'static str,
+    /// The system's: the names macOS gives its buttons and lists are in it.
+    system: &'static str,
     step: Step,
     onboarded: bool,
     /// In the setup's order; filled in while it's going on.
@@ -504,6 +522,7 @@ async fn state(app: AppHandle) -> View {
         dev: DEV,
         version: app.package_info().version.to_string(),
         lang: i18n::locale(),
+        system: i18n::system(),
         step,
         onboarded: c.onboarded,
         permissions,
@@ -981,10 +1000,18 @@ async fn look_up(c: &config::Config, call: &Call) -> anyhow::Result<Vec<Match>> 
 /// (a browser also takes the microphone for other things): "Record" ends the first.
 fn on_call(app: &AppHandle, window: Window) {
     let on_call = config::load().on_call;
-    if on_call == "off" || !ready(app) {
+    if on_call == "off" {
         return;
     }
     let st = app.state::<Shared>();
+    if !ready(app) {
+        // Set up before, and macOS took it back: said now, while there is a call to save.
+        if step(app) == Step::Permissions && config::load().onboarded {
+            *st.missed.lock().unwrap() = Some(window);
+            tell(app, Card::NotAllowed);
+        }
+        return;
+    }
     {
         let mut i = inner(&st);
         if i.asked.is_some() || (i.recording.is_some() && window.platform.is_none()) {
@@ -1506,6 +1533,9 @@ fn on_event(app: &AppHandle, e: Event) {
         Event::MeetingDetected { window } => on_call(app, window),
         Event::MeetingUpdated { window } => on_named(app, window),
         Event::MeetingClosed { window } => {
+            if st.missed.lock().unwrap().take_if(|w| w.id == window.id).is_some() {
+                untell(app, |c| *c == Card::NotAllowed);
+            }
             let mut i = st.inner.lock().unwrap();
             if i.asked.as_ref().is_some_and(|a| a.call.window_id.as_deref() == Some(window.id.as_str())) {
                 i.asked = None;
@@ -1567,6 +1597,18 @@ fn on_event(app: &AppHandle, e: Event) {
                 p.status = status;
             }
             changed(app);
+            let gone = taken_away(&mut st.allowed.lock().unwrap(), permission, status);
+            if ready(app) {
+                untell(app, |c| *c == Card::NotAllowed);
+                // The call that was going on meanwhile.
+                let call = st.missed.lock().unwrap().take();
+                if let Some(window) = call {
+                    on_call(app, window);
+                }
+            } else if gone && step(app) == Step::Permissions && !st.recording() {
+                // Before there is a call to lose. (Missing already when the app opens: the window opens with it.)
+                show_page(app, "home");
+            }
             if permission == Permission::Accessibility {
                 dictation::send(dictation::In::Settings);
             }
@@ -1897,6 +1939,18 @@ mod tests {
         let p = |owner: Option<&str>| recordem_desktop::Pending { recording_id: "r".into(), window: Window::default(), started_at: String::new(), ended_at: None, owner: owner.map(String::from), needs_token: true, metadata: serde_json::json!({ "title": "T" }) };
         assert_eq!(left_behind(&p(Some("ana"))).owner.as_deref(), Some("ana"));
         assert_eq!(left_behind(&p(None)).owner, None);
+    }
+
+    #[test]
+    fn a_permission_is_taken_away_only_once_it_was_there() {
+        use PermissionStatus::*;
+        let mut allowed = vec![];
+        let mut now = |s| taken_away(&mut allowed, Permission::Microphone, s);
+        assert!(!now(NotRequested) && !now(Denied), "never allowed: the setup is on it");
+        assert!(!now(Granted) && !now(Granted));
+        assert!(now(Denied), "turned off, or forgotten");
+        assert!(!now(Denied) && !now(NotRequested), "said once");
+        assert!(!now(Granted) && !now(Unknown), "a browser that closed says nothing");
     }
 
     #[test]

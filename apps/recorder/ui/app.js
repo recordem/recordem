@@ -27,11 +27,16 @@ const server = () => `<details><summary>${ICONS.right}${t("s_server")}</summary>
 const addresses = (attr) => `<div class="group">${[["web_url", t("s_portal")], ["api_url", "API"], ["auth_url", t("s_signin_url")]]
   .map(([k, l]) => `<div class="setting stack"><label class="lab" for="${k}"><b>${esc(l)}</b></label><input class="input" id="${k}" ${attr}="${k}" type="url" spellcheck="false" value="${esc(config?.[k])}"></div>`).join("")}</div>`;
 
+/** A text as macOS says it: in the system's language, which the app's may not be. */
+const mac = (key) => STRINGS[last.system][key];
+/** What to do in System Settings about one that is off: which list, what to turn on. */
+const how = (id) => (id === "accessibility" ? t("o_names_how", { app: last.app }) : t(id === "automation" ? "p_how_automation" : "p_how", { app: last.app, list: mac(`p_list_${id}`) }));
+
 function permissionRows(items) {
   const action = { granted: () => `<span class="badge badge-ok">${ICONS.check}${t("p_allowed")}</span>`, unknown: () => `<span class="t2 sm">${t("p_browser")}</span>`,
     denied: (id) => `<button class="btn btn-sm" data-do="open_permission" data-name="id" data-arg="${id}">${t("p_open")}</button>`,
     not_asked: (id) => `<button class="btn btn-sm btn-primary" data-do="ask" data-arg="${id}">${t("p_allow")}</button>` };
-  return `<div class="group">${items.map((i) => setting(t(`p_${i.id}`), t(`p_${i.id}_sub`), action[i.status](i.id))).join("")}</div>`;
+  return `<div class="group">${items.map((i) => `<div class="setting ${i.status === "denied" ? "stack" : ""}"><div class="lab"><b>${t(`p_${i.id}`)}</b><span>${i.status === "denied" ? bold(how(i.id)) : t(`p_${i.id}_sub`)}</span></div>${action[i.status](i.id)}</div>`).join("")}</div>`;
 }
 
 const SETUP = {
@@ -42,10 +47,14 @@ const SETUP = {
   permissions: (s) => {
     const missing = s.permissions.filter((i) => i.status !== "granted");
     const names = missing.length === 1 && missing[0].id === "accessibility", m = s.models;
-    return `${s.onboarded ? "" : steps(2)}<h1>${t(names ? "o_names" : "o_perms")}</h1><p class="t2">${t(names ? "o_names_sub" : "o_perms_sub")}</p>${permissionRows(s.permissions)}
-      ${names ? `<p class="hint">${missing[0].status === "denied" ? bold(t("o_names_how", { app: s.app })) : t("o_names_why")}</p>` : ""}
-      <div class="acts"><button class="btn btn-primary btn-lg" data-do="go_on" ${missing.length ? "disabled" : ""}>${t("continue")}</button>
-      ${names ? `<button class="link" data-do="go_on" data-arg="unnamed">${t("o_names_skip")}</button>` : ""}</div>
+    const toAsk = missing.some((i) => i.required && i.status === "not_asked");
+    // Set up before: macOS forgot what was allowed, or somebody turned it off. The window goes on by itself once it's back.
+    const title = s.onboarded ? (toAsk ? "o_again" : "o_off") : names ? "o_names" : "o_perms";
+    return `${s.onboarded ? "" : steps(2)}<h1>${t(title, { app: s.app })}</h1><p class="t2">${t(`${title}_sub`, { app: s.app })}</p>
+      ${toAsk ? `<p>${bold(t("o_perms_ask", { allow: mac("p_allow") }))}</p>` : names && missing[0].status === "not_asked" ? `<p>${bold(t("o_names_ask", { open: mac("p_open"), app: s.app }))}</p>` : ""}${permissionRows(s.permissions)}
+      ${names ? `<p class="hint">${t("o_names_why")}</p>` : ""}
+      ${s.onboarded ? "" : `<div class="acts"><button class="btn btn-primary btn-lg" data-do="go_on" ${missing.length ? "disabled" : ""}>${t("continue")}</button>
+      ${names ? `<button class="link" data-do="go_on" data-arg="unnamed">${t("o_names_skip")}</button>` : ""}</div>`}
       ${!s.onboarded && m.total && m.done < m.total && !m.error ? `<p class="hint">${t("o_getting", { n: Math.round((m.done / m.total) * 100) })}</p>` : ""}`;
   },
   models: ({ models: m, onboarded }) => `${onboarded ? "" : steps(2)}<h1>${t("o_download")}</h1><p class="t2">${t("o_download_sub", { size: m.total ? bytes(m.total) : "500 MB" })}</p>
@@ -79,7 +88,7 @@ function home(s) {
     : x.meeting_id && !x.state ? `<button class="btn btn-sm" data-do="open" data-name="meetingId" data-arg="${esc(x.meeting_id)}">${t("m_open_notes")}</button>` : "");
   return `${top}
     ${s.step === "sign_in" ? `<div class="notice">${ICONS.user}<div class="body"><b>${t("m_sign_in")}</b><span>${t(waiting ? "o_signin_wait" : "m_sign_in_sub")}</span></div><button class="btn btn-sm btn-primary" data-do="signin">${t("sign_in")}</button></div>` : ""}
-    ${s.blind ? `<div class="notice">${ICONS.user}<div class="body"><b>${t("m_names_off")}</b><span>${bold(t(s.blind.status === "denied" ? "o_names_how" : "o_names_sub", { app: s.app }))}</span></div>${s.blind.status === "denied"
+    ${s.blind ? `<div class="notice">${ICONS.user}<div class="body"><b>${t("m_names_off")}</b><span>${s.blind.status === "denied" ? bold(how("accessibility")) : `${t("m_names_again")} ${bold(t("o_names_ask", { open: mac("p_open"), app: s.app }))}`}</span></div>${s.blind.status === "denied"
       ? `<button class="btn btn-sm" data-do="open_permission" data-name="id" data-arg="accessibility">${t("p_open")}</button>` : `<button class="btn btn-sm" data-do="ask" data-arg="accessibility">${t("p_allow")}</button>`}</div>` : ""}
     ${s.waiting ? `<div class="notice plain">${ICONS.alert}<div class="body"><b>${esc(count("m_waiting", s.waiting))}</b><span>${t("m_waiting")}</span></div></div>` : ""}
     ${nobodys(s)}

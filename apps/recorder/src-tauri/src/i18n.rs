@@ -25,9 +25,17 @@ fn choose(picked: &str, preferred: &[String]) -> &'static str {
     have(picked).or_else(|| preferred.iter().find_map(|l| have(l))).unwrap_or("en")
 }
 
+fn preferred() -> Vec<String> {
+    objc2_foundation::NSLocale::preferredLanguages().iter().map(|l| l.to_string()).collect()
+}
+
 pub fn locale() -> &'static str {
-    let preferred: Vec<String> = objc2_foundation::NSLocale::preferredLanguages().iter().map(|l| l.to_string()).collect();
-    choose(&PICKED.read().unwrap(), &preferred)
+    choose(&PICKED.read().unwrap(), &preferred())
+}
+
+/// The system's, whatever Settings says: what macOS's own prompts and panes are in.
+pub fn system() -> &'static str {
+    choose("", &preferred())
 }
 
 pub fn t(key: &str) -> String {

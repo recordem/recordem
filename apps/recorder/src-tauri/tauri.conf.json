@@ -18,6 +18,7 @@
         "resizable": true,
         "visible": false,
         "alwaysOnTop": false,
+        "acceptFirstMouse": true,
         "minWidth": 600,
         "minHeight": 460
       }
@@ -45,7 +46,12 @@
     "macOS": {
       "minimumSystemVersion": "14.4",
       "infoPlist": "Info.plist",
-      "entitlements": "Entitlements.plist"
+      "entitlements": "Entitlements.plist",
+      "files": {
+        "Resources/en.lproj/InfoPlist.strings": "lproj/en/InfoPlist.strings",
+        "Resources/pt.lproj/InfoPlist.strings": "lproj/pt/InfoPlist.strings",
+        "Resources/es.lproj/InfoPlist.strings": "lproj/es/InfoPlist.strings"
+      }
     }
   },
   "plugins": {

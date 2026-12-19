@@ -89,6 +89,13 @@ keeps whose it is: with someone else signed in it is neither shown nor sent, and
 the person and for the server, before every request. Recordings from versions that didn't keep an owner belong to whoever
 was signed in at the update; with nobody signed in they stay on the Mac until someone says they are theirs.
 
+**Permissions.** The engine looks at them every two seconds and says what changed (`permission-status`), so the window
+follows System Settings by itself. One that is off says which list it is in there: the call's audio is in the second one,
+"System Audio Recording Only". macOS can forget them after an update: whoever was already set up is told that it is asking
+again, as the app opens or as it happens, and a call that starts meanwhile gets a card, then the usual question once it is
+allowed. The texts of macOS's own prompts are in `src-tauri/lproj`. Our windows name macOS's buttons and lists in the
+system's language, which may not be the one picked in Settings.
+
 **Dictation** (`src-tauri/src/dictation/`, `engine/src/dictation.rs`): a global shortcut (⌥ Space) held or tapped, Esc to
 give up, and the text goes in where the cursor is, through the clipboard, which is put back. The live model writes it and
 stays loaded while dictation is on. It never leaves the Mac: the last 50 are in `dictations.json`. A call being recorded

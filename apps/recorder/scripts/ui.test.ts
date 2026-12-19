@@ -19,3 +19,14 @@ test("every text and icon the windows ask for exists", () => {
   const icons = [...pages.matchAll(/\bICONS(?:\.(\w+)|\["([\w-]+)"\])/g)].map((m) => (m[1] ?? m[2])!);
   expect(icons.filter((k) => !files["icons.js"]!.toString().includes(`"${k}": "<svg`))).toEqual([]);
 });
+
+test("macOS's own prompts have their text in the app's languages, and the bundle has them", () => {
+  const tauri = join(import.meta.dir, "../src-tauri");
+  const asked = [...readFileSync(join(tauri, "Info.plist"), "utf8").matchAll(/<key>(NS\w+UsageDescription)<\/key>/g)].map((m) => m[1]!);
+  expect(asked.length).toBe(4);
+  const bundled = JSON.parse(readFileSync(join(tauri, "tauri.conf.json"), "utf8")).bundle.macOS.files as Record<string, string>;
+  for (const l of ["en", "pt", "es"]) {
+    const said = new Map([...readFileSync(join(tauri, bundled[`Resources/${l}.lproj/InfoPlist.strings`]!), "utf8").matchAll(/^"(\w+)" = "(.+)";$/gm)].map((m) => [m[1]!, m[2]!]));
+    expect([...said.keys()].sort(), l).toEqual([...asked].sort());
+  }
+});
