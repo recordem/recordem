@@ -31,7 +31,7 @@ step("register public client", reg.ok, reg.ok ? client.client_id : client);
 const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
 const challenge = b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
 const q = new URLSearchParams({ response_type: "code", client_id: client.client_id, redirect_uri: REDIRECT, state: "s1",
-  scope: "openid profile offline_access meetings:read meetings:write meetings:share transcripts:read audio:read webhooks:manage", code_challenge: challenge, code_challenge_method: "S256", resource: API });
+  scope: "openid profile offline_access meetings:read meetings:write meetings:share transcripts:read audio:read webhooks:manage", code_challenge: challenge, code_challenge_method: "S256", resource: API, utm_source: "share", utm_medium: "referral" });
 let res = await go(`${AUTH}/api/auth/oauth2/authorize?${q}`);
 let loc = res.headers.get("location") ?? "";
 step("authorize redirects to sign-in", loc.includes("/sign-in"), loc.slice(0, 80));
@@ -187,6 +187,22 @@ step("the list says who else was in the call, never who recorded it", who.includ
   step("only its exact address is public", (await fetch(`${API}/v1/shared/${s.token}/..%2f..%2fmeetings`)).status !== 200);
   step("turn it off", (await call("DELETE", share)).status === 204 && (await open()).status === 404);
   step("shared again: another link", (await (await call("PUT", share, {})).json() as { token: string }).token !== s.token);
+}
+
+// measuring: only where a server says where to send (the test copy does), and never who
+if (process.env.MEASURED_URL) {
+  type Fact = { type: string; event?: string; userId: string; context?: { touch?: { first?: { utm_source?: string } } } };
+  const code = new Bun.CryptoHasher("sha256").update(`recordem:${claims.sub}`).digest("hex").slice(0, 32);
+  let mine: Fact[] = [], raw = "";
+  for (let i = 0; i < 150; i++) {
+    raw = await (await fetch(process.env.MEASURED_URL)).text();
+    mine = (JSON.parse(raw) as Fact[]).filter((m) => m.userId === code);
+    if (["signup", "referred_signup", "first_meeting", "first_share", "active_day"].every((e) => mine.some((m) => m.event === e))) break;
+    await Bun.sleep(100);
+  }
+  step("measured: signed up through a share, recorded, shared", mine.some((m) => m.event === "first_share") && mine.some((m) => m.event === "active_day") && mine.some((m) => m.event === "referred_signup"), [...new Set(mine.map((m) => m.event ?? m.type))]);
+  step("measured with where the sign-up came from", mine.find((m) => m.type === "identify")?.context?.touch?.first?.utm_source === "share");
+  step("never an email, a name or a title", !raw.includes("@") && !raw.includes("Smoke") && !raw.includes("Weekly"));
 }
 
 // moving: a second recording of the same meeting goes to a meeting of its own; the first meeting keeps the other one

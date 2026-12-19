@@ -2,6 +2,7 @@
 // - webhooks: it becomes one delivery per endpoint of the workspace that wants that type, POSTed signed and retried for
 //   3 days. An endpoint still failing after that is turned off (the api lists it with disabled_at).
 // - notes: a final transcript is read by a language model (notes.ts), when one is configured (llm.ts).
+// - facts: how many people sign up, record and come back, when the server measures it (measure.ts). Off by default.
 import { connect, meetings, notes, recordings, transcripts, webhooks } from "@recordem/db";
 import { Queue, Worker, type Job } from "bullmq";
 import { and, eq, isNull } from "drizzle-orm";
@@ -10,6 +11,7 @@ import { createHmac } from "node:crypto";
 import { lookup } from "node:dns/promises";
 import { isIP } from "node:net";
 import * as llm from "./llm";
+import * as measure from "./measure";
 import { takeNotes } from "./notes";
 
 const env = (k: string, d?: string) => process.env[k] ?? d ?? (() => { throw new Error(`${k} is not set`); })();
@@ -130,5 +132,14 @@ async function noteTake(job: Job<{ workspace: string; recording: string }>) {
 }
 
 new Worker("notes", noteTake, { connection, concurrency: 2 });
+
+const measuring = measure.config(process.env);
+if (measuring) {
+  const facts = new Queue("facts", { connection });
+  let all = true;   // the first sweep of a process goes back to the beginning: what was already sent counts once
+  new Worker("facts", async () => { await measure.sweep(db, measuring, all ? 36_500 : 7); all = false; }, { connection, concurrency: 1 })
+    .on("failed", (_, e) => console.error(`measure: ${e.message}`));
+  await facts.upsertJobScheduler("sweep", { every: Number(env("MEASUREMENT_EVERY_MS", "900000")) }, { opts: { removeOnComplete: 10, removeOnFail: 100 } });
+}
 
 console.log(`worker: webhooks${llm.enabled ? `, notes (${llm.MODEL})` : " (notes off: no LLM_API_KEY)"}`);

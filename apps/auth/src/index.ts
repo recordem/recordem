@@ -9,6 +9,7 @@ import { AUTH_URL, auth, pool } from "./auth";
 import { ensureFirstParty } from "./first-party";
 import { INTERNAL_PORT, internal } from "./internal";
 import { ensureMachineTables } from "./machine";
+import { ensureSignupSources, keepSource, sourceOf } from "./signups";
 import { esc, FONT, localeOf, page, rich } from "./page";
 
 const app = new Hono();
@@ -95,6 +96,11 @@ app.post("/sign-up", async (c) => {
   const f = await c.req.parseBody();
   const q = await liveQuery(c);
   const r = await call(c, "/sign-up/email", { email: f.email, password: f.password, name: f.name || String(f.email).split("@")[0], oauth_query: q || undefined });
+  const source = r.ok ? sourceOf(q) : null;
+  if (source) {
+    const { rows } = await pool.query<{ id: string }>(`SELECT id FROM "user" WHERE email = $1`, [String(f.email).toLowerCase()]);
+    if (rows[0]) await keepSource(rows[0].id, source).catch((e) => console.error("sign-up source:", e));
+  }
   return next(c, r, `/sign-up?${q}`);
 });
 
@@ -169,6 +175,7 @@ app.post("/consent", async (c) => {
 });
 
 await ensureMachineTables();
+await ensureSignupSources();
 await ensureFirstParty(pool, { id: "recordem-web", name: "Recordem", type: "web", redirectUris: ORIGINS.map((o) => `${o}/callback`) });
 await ensureFirstParty(pool, { id: "recordem-recorder", name: "Recordem recorder", type: "native", redirectUris: ["recordem://oauth", "recordem-dev://oauth"] });
 
