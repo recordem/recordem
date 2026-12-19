@@ -46,7 +46,8 @@ const CARDS = {
 DO.go = async (id) => { working = true; trouble = ""; draw(last); try { await invoke("record", { meetingId: id || null }); } catch (e) { trouble = String(e); } working = false; draw(last); };
 DO.other = () => { choosing = !choosing; draw(last); };
 DO.update = async () => { working = true; trouble = ""; draw(last); try { await invoke("install_update"); } catch (e) { trouble = String(e); } working = false; draw(last); };
-DO.page = async (page) => { await invoke("dismiss"); await invoke("show", { page }); };
+// Opens first: with the card gone, so is this page.
+DO.page = async (page) => { await invoke("show", { page }); await invoke("dismiss"); };
 
 function draw(s) {
   const c = s.card;

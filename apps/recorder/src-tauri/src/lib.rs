@@ -312,6 +312,8 @@ struct RecordingView {
     title: Option<String>,
     app_name: Option<String>,
     started_at: String,
+    /// It ends with its call; one started by hand has none.
+    has_call: bool,
     live: bool,
     muted: bool,
     paused: bool,
@@ -431,6 +433,7 @@ async fn state(app: AppHandle) -> View {
             title: k.and_then(|k| k.title.clone()),
             app_name: k.and_then(|k| k.call.app_name.clone()),
             started_at: r.started_at.clone(),
+            has_call: k.is_some_and(|k| k.call.app_id.is_some()),
             live: r.live && r.register_at.is_none(),
             muted: s.muted.load(Ordering::Relaxed),
             paused: s.paused.load(Ordering::Relaxed),

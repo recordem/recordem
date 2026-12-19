@@ -33,7 +33,7 @@ const wave = (on, n = 11) => `<span class="wave ${on ? "live" : ""}" aria-hidden
 
 /** Who is speaking, or why nobody is heard. */
 const voiceLine = (r) => (r.paused ? `<span class="t2 sm">${t("m_paused_sub")}</span>`
-  : `${wave(r.speaking.length > 0)}<span class="t2 sm">${esc(r.speaking.length ? t("m_speaking", { name: new Intl.ListFormat(TAGS[lang]).format(r.speaking) }) : r.muted ? t("m_muted_sub") : t("m_auto"))}</span>`);
+  : `${wave(r.speaking.length > 0)}<span class="t2 sm">${esc(r.speaking.length ? t("m_speaking", { name: new Intl.ListFormat(TAGS[lang]).format(r.speaking) }) : r.muted ? t("m_muted_sub") : r.has_call ? t("m_auto") : "")}</span>`);
 const controls = (r) => `
   <button class="btn" data-do="toggle_mute">${r.muted ? ICONS.mic : ICONS["mic-off"]}${t(r.muted ? "m_unmute" : "m_mute")}</button>
   <button class="btn" data-do="toggle_pause">${r.paused ? ICONS.play : ICONS.pause}${t(r.paused ? "m_resume" : "m_pause")}</button>
