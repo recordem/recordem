@@ -3,7 +3,9 @@
   "identifier": "default",
   "windows": [
     "main",
-    "prompt"
+    "panel",
+    "card",
+    "pill"
   ],
   "permissions": [
     "core:default",

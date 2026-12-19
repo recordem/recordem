@@ -4,13 +4,19 @@
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Recordem</title>
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="gen/design.css" />
+  <link rel="stylesheet" href="app.css" />
 </head>
-<body>
-  <header id="top"></header>
-  <main id="view"></main>
-  <p id="oops" class="error" role="alert"></p>
-  <footer id="foot"></footer>
+<body class="rc window">
+  <div id="setup" class="setup" hidden></div>
+  <div id="win" class="win-body" hidden>
+    <nav class="sidebar" id="side"></nav>
+    <main class="win-main" id="page"></main>
+  </div>
+  <p id="oops" class="toast" role="alert" hidden></p>
+  <script src="gen/strings.js"></script>
+  <script src="gen/icons.js"></script>
+  <script src="common.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

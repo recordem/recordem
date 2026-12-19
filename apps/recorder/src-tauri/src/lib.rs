@@ -1,36 +1,42 @@
 // Recordem recorder: the menu-bar app around the Recordem engine. The engine (recordem-desktop, a sidecar, driven
 // through the Desktop SDK's client like any other app would) notices calls, records, transcribes and sends; the app asks
 // the API what a call is, asks you whether to record it, creates the recording with an upload token for the engine, and
-// shows how it goes.
+// tells you when the notes are ready.
 //
-// Phases: setup → models → permissions → idle ⇄ detected → recording → processing → done | failed → idle.
-// A recording that couldn't be sent stays with the engine and is resumed when the app opens; one whose upload token is
-// missing or expired gets a fresh one here.
+// What goes on at once is kept apart: the recording going on, the call being asked about, and every earlier recording
+// on its way to its notes (jobs.rs). The last ones never take the screen, so the next call is one click away as soon as
+// the last one ends. The windows hold no state: each asks `state` when told that something `changed`.
+//
+// A recording that couldn't be sent stays with the engine; it goes when the server is back, or when the app opens.
 mod api;
 mod config;
+mod dictation;
+mod hardware;
+mod i18n;
 mod icons;
+mod jobs;
 mod oauth;
+mod tray;
 mod update;
+mod windows;
 
 use api::Match;
-use recordem_desktop::{Client, Event, Permission, PermissionItem, PermissionStatus, Settings, StartRecording, UploadStatus, Window};
+use i18n::{t, tf};
+use jobs::{Due, Jobs, Stage};
+use recordem_desktop::{Client, Event, Permission, PermissionItem, PermissionStatus, Settings, Silent, StartRecording, UploadStatus, Window};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
-use tauri::image::Image;
-use tauri::menu::{Menu, MenuItem};
-use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
-use tauri::{AppHandle, Emitter, Manager, State, WindowEvent};
+use std::time::{Duration, Instant};
+use tauri::{AppHandle, Emitter, Manager, WindowEvent};
 use tauri_plugin_autostart::ManagerExt;
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_notification::NotificationExt;
 use tauri_plugin_opener::OpenerExt;
 
-/// Menu-bar icons: a template (macOS tints it for light and dark bars) and a red one while recording.
-const TRAY: &[u8] = include_bytes!("../icons/tray.png");
-// A dev build records in violet (icons/dev, scripts/icons.py), and says "DEV" next to its menu-bar icon.
-const TRAY_REC: &[u8] = if DEV { include_bytes!("../icons/dev/tray-rec.png") } else { include_bytes!("../icons/tray-rec.png") };
+/// A dev build (scripts/dev-build.sh): the windows show it, in their own colour.
+const DEV: bool = option_env!("RECORDEM_APP").is_some();
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct Call {
@@ -48,21 +54,10 @@ impl Call {
     fn of(w: &Window) -> Call {
         Call { app_id: w.app_id.clone(), app_name: w.app_name.clone(), app: w.platform.clone(), title: w.title.clone(), url: w.url.clone(), window_id: Some(w.id.clone()) }
     }
-}
 
-#[derive(Debug, Clone, Serialize)]
-#[serde(tag = "phase", rename_all = "snake_case")]
-enum Phase {
-    Setup,
-    Models { done: u64, total: u64, error: Option<String> },
-    /// The required permissions, each with its status (filled in by `status`). The others are in Settings.
-    Permissions { items: Vec<Item> },
-    Idle,
-    Detected { call: Call, matches: Option<Vec<Match>>, error: Option<String> },
-    Recording { id: String, started_at: String, title: Option<String>, app_name: Option<String>, live: bool },
-    Processing { id: String, progress: u32, step: String, title: Option<String> },
-    Done { title: Option<String>, meeting_id: Option<String>, warning: Option<String> },
-    Failed { message: String },
+    fn name(&self) -> Option<String> {
+        self.title.as_deref().and_then(recordem_desktop::meeting_title)
+    }
 }
 
 /// A permission as the window shows it.
@@ -99,14 +94,13 @@ fn permission(id: &str) -> Option<Permission> {
     })
 }
 
-/// What the app knows of a recording, for the server (creating it) and the window (its name, its meeting).
+/// What the app knows of a recording, for the server (creating it) and the windows (its name, its meeting).
 #[derive(Debug, Clone, Default)]
 struct Known {
     started_at: String,
     call: Call,
     meeting_id: Option<String>,
     title: Option<String>,
-    warning: Option<String>,
 }
 
 /// The recording going on.
@@ -114,49 +108,103 @@ struct Known {
 struct Recorded {
     id: String,
     window_id: String,
+    started_at: String,
+    live: bool,
+    /// Who the call app shows speaking now.
+    speaking: Vec<String>,
+    /// When to try the server again, until it has the recording (it was out of reach when the call started).
+    register_at: Option<u64>,
 }
+
+/// The call a card asks about.
+#[derive(Debug, Clone)]
+struct Asked {
+    call: Call,
+    /// None while the server is asked.
+    matches: Option<Vec<Match>>,
+}
+
+/// What a card tells, besides a call and an update. Each is told once, and goes when it's closed.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Card {
+    Notes { meeting_id: String, title: Option<String> },
+    /// Couldn't be recorded or transcribed: trying again is the person's call.
+    Failed { recording_id: String, title: Option<String> },
+    /// Recorded, with a side of the call missing: "both", "microphone", "system-audio".
+    Silent { side: Silent, title: Option<String> },
+    /// The sign-in ran out: nothing can be sent until they sign in again.
+    SignIn,
+    /// Another app takes the dictation shortcut.
+    Shortcut,
+    /// The engine didn't start.
+    Engine,
+}
+
+/// The notes card goes by itself, as the meeting is in the panel anyway.
+const NOTES_CARD: Duration = Duration::from_secs(10 * 60);
 
 #[derive(Default)]
 struct Inner {
-    phase: Option<Phase>,
     recording: Option<Recorded>,
+    asked: Option<Asked>,
+    cards: Vec<(Card, Instant)>,
     known: HashMap<String, Known>,
-    pending: usize,
+    jobs: Jobs,
+    /// The recording that ended last, and when: the card of a call right after it says it's safe.
+    last: Option<(String, Instant)>,
+    recent: Vec<api::Meeting>,
+    recent_at: Option<Instant>,
+    /// The first setup's download: bytes, of how many.
+    models: Option<(u64, u64)>,
+    models_error: Option<String>,
+    /// Quitting once the recording is closed.
+    quitting: bool,
 }
 
 #[derive(Default)]
 struct AppState {
     inner: Mutex<Inner>,
     engine: OnceLock<Client>,
-    model_bytes: AtomicU64,
     models_ready: AtomicBool,
-    /// Settings → Model: the downloads going on (bytes done, total), and the last one that failed.
+    /// Settings → Speech model: the downloads going on (bytes done, total), and the last one that failed.
     downloads: Mutex<HashMap<String, (u64, u64)>>,
     download_error: Mutex<Option<(String, String)>>,
     perms: Mutex<Vec<PermissionItem>>,
     /// The recording's mic is silence while on (the toggle, or the call's own button); off when a recording starts.
-    muted: Arc<AtomicBool>,
+    muted: AtomicBool,
     /// Paused by the person: neither side of the call is recorded until they resume.
     paused: AtomicBool,
-    mute_item: Mutex<Option<MenuItem<tauri::Wry>>>,
-    /// What the menu-bar icon shows now, to change it only when it would show something else.
-    tray_key: Mutex<String>,
-    tray_title: Mutex<String>,
+    /// A recording is being started: a second click doesn't start another.
+    starting: AtomicBool,
+    began: OnceLock<Instant>,
 }
 
 type Shared = Arc<AppState>;
+
+impl AppState {
+    fn recording(&self) -> bool {
+        self.inner.lock().unwrap().recording.is_some()
+    }
+
+    fn recording_since(&self) -> Option<chrono::DateTime<chrono::Utc>> {
+        let i = self.inner.lock().unwrap();
+        chrono::DateTime::parse_from_rfc3339(&i.recording.as_ref()?.started_at).ok().map(|t| t.to_utc())
+    }
+
+    /// Seconds since the app opened (jobs.rs counts in them).
+    fn clock(&self) -> u64 {
+        self.began.get_or_init(Instant::now).elapsed().as_secs()
+    }
+}
 
 fn now() -> String {
     chrono::Utc::now().to_rfc3339()
 }
 
-fn engine(app: &AppHandle) -> Result<Client, String> {
+pub(crate) fn engine(app: &AppHandle) -> Result<Client, String> {
     app.state::<Shared>().engine.get().cloned().ok_or_else(|| "the recording engine isn't running".to_string())
 }
-
-/// The total size of the speech models (Whisper large-v3-turbo q5_0 + Silero VAD), for the download bar until the
-/// engine reports its own.
-const MODELS_TOTAL: u64 = 574_041_195 + 885_098;
 
 /// The engine's settings, from the app's.
 fn settings(c: &config::Config) -> Settings {
@@ -177,258 +225,36 @@ fn settings(c: &config::Config) -> Settings {
     }
 }
 
-fn set_phase(app: &AppHandle, p: Phase) {
-    let s = app.state::<Shared>();
-    // "Record this call?" stays above the call until answered: clicking into the call would bury it, and a menu-bar
-    // app has no Dock icon or Cmd-Tab entry to find it again.
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.set_always_on_top(matches!(p, Phase::Detected { .. }));
-    }
-    if !matches!(p, Phase::Detected { .. }) {
-        hide_prompt(app);
-    }
-    s.inner.lock().unwrap().phase = Some(p);
-    refresh_tray(app);
-}
-
-fn tooltip(recording: bool, muted: bool, paused: bool) -> String {
-    match (recording, paused, muted) {
-        (true, true, _) => format!("{}: paused", config::APP),
-        (true, false, true) => format!("{}: recording, mic muted", config::APP),
-        (true, false, false) => format!("{}: recording", config::APP),
-        _ => config::APP.into(),
-    }
-}
-
-fn pause_label(paused: bool) -> &'static str {
-    if paused { "Resume recording" } else { "Pause recording" }
-}
-
-fn mute_label(muted: bool) -> &'static str {
-    if muted { "Unmute the microphone" } else { "Mute the microphone" }
-}
-
-/// The recording's mute changed (the toggle, or the call's own button, as the engine tells): the tray follows.
-fn show_muted(app: &AppHandle, on: bool) {
-    let s = app.state::<Shared>();
-    s.muted.store(on, Ordering::Relaxed);
-    if let Some(item) = s.mute_item.lock().unwrap().as_ref() {
-        let _ = item.set_text(mute_label(on));
-    }
-    let rec = matches!(s.inner.lock().unwrap().phase, Some(Phase::Recording { .. }));
-    if let Some(t) = app.tray_by_id("main") {
-        let _ = t.set_tooltip(Some(tooltip(rec, on, s.paused.load(Ordering::Relaxed))));
-    }
-}
-
-/// The recording was paused or goes on: the tray follows.
-fn show_paused(app: &AppHandle, on: bool) {
-    app.state::<Shared>().paused.store(on, Ordering::Relaxed);
-    refresh_tray(app);
-}
-
-/// The menu's first line: what the recorder is doing, or what it waits for.
-fn doing(app: &AppHandle) -> String {
-    let s = app.state::<Shared>();
-    let phase = s.inner.lock().unwrap().phase.clone();
-    let of = |what: &str, title: Option<String>| title.map_or(what.into(), |t| format!("{what}: {t}"));
-    match phase.filter(|p| !matches!(p, Phase::Idle | Phase::Done { .. })).unwrap_or_else(|| resting(app, &config::load())) {
-        Phase::Setup => "Not signed in".into(),
-        Phase::Models { .. } => "Needs the transcription model".into(),
-        Phase::Permissions { .. } => "Needs permission to record".into(),
-        Phase::Idle | Phase::Done { .. } => "Waiting for a call".into(),
-        Phase::Detected { .. } => "A call started".into(),
-        Phase::Recording { title, .. } => of(if s.paused.load(Ordering::Relaxed) { "Paused" } else { "Recording" }, title),
-        Phase::Processing { step, title, .. } => of(if step == "sending" { "Sending" } else { "Transcribing" }, title),
-        Phase::Failed { .. } => "Something went wrong".into(),
-    }
-}
-
-fn tray_menu(app: &AppHandle, recording: bool, doing: &str) -> tauri::Result<Menu<tauri::Wry>> {
-    let item = |id: &str, text: &str, on: bool| MenuItem::with_id(app, id, text, on, None::<&str>);
-    let line = || tauri::menu::PredefinedMenuItem::separator(app);
-    let state = item("state", doing, false)?;
-    if recording {
-        let s = app.state::<Shared>();
-        let mute = item("mute", mute_label(s.muted.load(Ordering::Relaxed)), true)?;
-        *s.mute_item.lock().unwrap() = Some(mute.clone());
-        let pause = item("pause", pause_label(s.paused.load(Ordering::Relaxed)), true)?;
-        let stop = item("stop", "Stop recording", true)?;
-        Menu::with_items(app, &[&state, &line()?, &pause, &mute, &stop, &line()?, &item("live", "Open in browser", true)?, &item("open", "Show window", true)?])
-    } else {
-        let update = match update::available() {
-            Some(v) => format!("Update to {v} and restart"),
-            None => "Check for updates".into(),
-        };
-        Menu::with_items(app, &[
-            &state, &line()?,
-            &item("record", "Record now", doing == "Waiting for a call")?, &item("portal", "Open in browser", true)?, &item("open", "Show window", true)?, &line()?,
-            &item("settings", "Settings…", true)?, &item("update", &update, !DEV)?, &line()?,
-            &item("quit", "Quit", true)?,
-        ])
-    }
-}
-
-/// The menu-bar icon as things are now: its color, its menu, the time beside it. The menu is only replaced when it
-/// would say something else, as that closes it if it's open.
-fn refresh_tray(app: &AppHandle) {
-    let s = app.state::<Shared>();
-    let Some(t) = app.tray_by_id("main") else { return };
-    let rec = matches!(s.inner.lock().unwrap().phase, Some(Phase::Recording { .. }));
-    let (muted, paused) = (s.muted.load(Ordering::Relaxed), s.paused.load(Ordering::Relaxed));
-    let doing = doing(app);
-    let key = format!("{rec} {paused} {doing} {:?}", update::available());
-    if std::mem::replace(&mut *s.tray_key.lock().unwrap(), key.clone()) != key {
-        let red = rec && !paused;
-        let _ = t.set_icon(Image::from_bytes(if red { TRAY_REC } else { TRAY }).ok());
-        let _ = t.set_icon_as_template(!red);
-        if let Ok(m) = tray_menu(app, rec, &doing) {
-            let _ = t.set_menu(Some(m));
-        }
-        // While recording, a click on the icon is the menu: pause, stop, the live page. Otherwise it opens the window.
-        let _ = t.set_show_menu_on_left_click(rec);
-    }
-    let _ = t.set_tooltip(Some(tooltip(rec, muted, paused)));
-    show_clock(app);
-}
-
-/// Beside the icon: how long the call has been recorded, or that it's paused; nothing when there is no recording.
-fn show_clock(app: &AppHandle) {
-    let s = app.state::<Shared>();
-    let since = match &s.inner.lock().unwrap().phase {
-        Some(Phase::Recording { started_at, .. }) => chrono::DateTime::parse_from_rfc3339(started_at).ok(),
-        _ => None,
-    };
-    let text = since.map(|t| {
-        let secs = (chrono::Utc::now() - t.to_utc()).num_seconds().max(0);
-        match (s.paused.load(Ordering::Relaxed), secs / 3600) {
-            (true, _) => "Paused".into(),
-            (_, 0) => format!("{}:{:02}", secs / 60, secs % 60),
-            (_, h) => format!("{h}:{:02}:{:02}", secs / 60 % 60, secs % 60),
-        }
-    });
-    let title = [DEV.then(|| "DEV".to_string()), text].into_iter().flatten().collect::<Vec<_>>().join(" ");
-    if std::mem::replace(&mut *s.tray_title.lock().unwrap(), title.clone()) != title
-        && let Some(t) = app.tray_by_id("main")
-    {
-        let _ = t.set_title(Some(&title));
-        #[cfg(target_os = "macos")]
-        even_digits(&t, &title);
-    }
-}
-
-/// The time beside the icon in digits of one width, as the system's clock: the icons next to it would move every second.
-#[cfg(target_os = "macos")]
-fn even_digits(t: &tauri::tray::TrayIcon, title: &str) {
-    use objc2::{class, msg_send, rc::Retained, runtime::AnyObject};
-    let title = std::ffi::CString::new(title).unwrap_or_default();
-    let _ = t.with_inner_tray_icon(move |t| {
-        let Some(item) = t.ns_status_item() else { return };
-        // SAFETY: on the main thread (with_inner_tray_icon); every object is checked or returned non-null by its class.
-        unsafe {
-            let button: Option<Retained<AnyObject>> = msg_send![&*item, button];
-            let font: Option<Retained<AnyObject>> = msg_send![class!(NSFont), menuBarFontOfSize: 0.0f64];
-            let (Some(button), Some(font)) = (button, font) else { return };
-            let size: f64 = msg_send![&*font, pointSize];
-            let font: Retained<AnyObject> = msg_send![class!(NSFont), monospacedDigitSystemFontOfSize: size, weight: 0.0f64];
-            let key: Retained<AnyObject> = msg_send![class!(NSString), stringWithUTF8String: c"NSFont".as_ptr()];
-            let text: Retained<AnyObject> = msg_send![class!(NSString), stringWithUTF8String: title.as_ptr()];
-            let attributes: Retained<AnyObject> = msg_send![class!(NSDictionary), dictionaryWithObject: &*font, forKey: &*key];
-            let blank: objc2::rc::Allocated<AnyObject> = msg_send![class!(NSAttributedString), alloc];
-            let styled: Retained<AnyObject> = msg_send![blank, initWithString: &*text, attributes: &*attributes];
-            let _: () = msg_send![&*button, setAttributedTitle: &*styled];
-        }
+/// Something the windows or the menu bar show is different now.
+pub(crate) fn changed(app: &AppHandle) {
+    let a = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        tray::refresh(&a);
+        windows::sync_card(&a, card(&a).is_some());
+        let _ = a.emit("changed", ());
     });
 }
 
-/// A call is being recorded, processed or sent, or one was just noticed: no restart now.
+/// A call is being recorded, transcribed or sent, or one was just noticed: no restart now.
 fn busy(app: &AppHandle) -> bool {
     let s = app.state::<Shared>();
     let i = s.inner.lock().unwrap();
-    i.recording.is_some() || matches!(i.phase, Some(Phase::Detected { .. } | Phase::Recording { .. } | Phase::Processing { .. }))
-}
-
-/// "Record this call?": a small card in the screen's top-right corner, like a notification, that doesn't take
-/// the focus from the call and stays above it. Out of screen sharing too. Closed when the phase moves on.
-fn show_prompt(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("prompt") {
-        let _ = w.show();
-        return;
-    }
-    const W: f64 = 360.0;
-    const H: f64 = 70.0;
-    // A notification's material, corners and shadow: the card is the whole window.
-    let effects = tauri::utils::config::WindowEffectsConfig {
-        effects: vec![tauri::window::Effect::Popover],
-        state: Some(tauri::window::EffectState::Active),
-        radius: Some(14.0),
-        color: None,
-    };
-    let b = tauri::WebviewWindowBuilder::new(app, "prompt", tauri::WebviewUrl::App("prompt.html".into()))
-        .title("Recordem")
-        .inner_size(W, H)
-        .decorations(false)
-        .transparent(true)
-        .effects(effects)
-        .shadow(true)
-        .resizable(false)
-        .always_on_top(true)
-        .visible_on_all_workspaces(true)
-        .skip_taskbar(true)
-        .focused(false)
-        .content_protected(true);
-    // Under the menu bar, at the right edge of the screen the call is on (the main one). A dev build's card sits one
-    // card lower, so with the release also running both stay readable.
-    let b = match app.primary_monitor() {
-        Ok(Some(m)) => {
-            let sf = m.scale_factor();
-            let (size, pos) = (m.size().to_logical::<f64>(sf), m.position().to_logical::<f64>(sf));
-            let slot = if DEV { H + 10.0 } else { 0.0 };
-            b.position(pos.x + size.width - W - 12.0, pos.y + 34.0 + slot)
-        }
-        _ => b,
-    };
-    if let Err(e) = b.build() {
-        eprintln!("call prompt: {e}");
-    }
-}
-
-/// A dev build (scripts/dev-build.sh): the windows show it, in their own colour.
-const DEV: bool = option_env!("RECORDEM_APP").is_some();
-
-#[derive(Serialize)]
-struct Flavor {
-    app: &'static str,
-    dev: bool,
-}
-
-#[tauri::command]
-fn flavor() -> Flavor {
-    Flavor { app: config::APP, dev: DEV }
-}
-
-#[tauri::command]
-async fn app_icon(bundle_id: String) -> Option<String> {
-    tauri::async_runtime::spawn_blocking(move || icons::of(&bundle_id)).await.ok().flatten()
-}
-
-fn hide_prompt(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("prompt") {
-        let _ = w.close();
-    }
-}
-
-fn show(app: &AppHandle) {
-    if let Some(w) = app.get_webview_window("main") {
-        let _ = w.unminimize();
-        let _ = w.show();
-        let _ = w.set_focus();
-    }
+    i.recording.is_some() || i.asked.is_some() || i.jobs.working() || s.starting.load(Ordering::Relaxed)
 }
 
 fn notify(app: &AppHandle, title: &str, body: &str) {
     let _ = app.notification().builder().title(title).body(body).show();
 }
+
+/// What goes wrong goes to the log as it is; on the screen, a text that says what to do.
+fn failed<E: std::fmt::Display>(key: &'static str) -> impl FnOnce(E) -> String {
+    move |e| {
+        eprintln!("{key}: {e}");
+        t(key)
+    }
+}
+
+// --- the first setup ------------------------------------------------------------------------------------------------
 
 /// The permissions as the engine last said; asked of it when it hasn't yet.
 fn permissions(app: &AppHandle) -> Vec<PermissionItem> {
@@ -442,7 +268,7 @@ fn permissions(app: &AppHandle) -> Vec<PermissionItem> {
     fresh
 }
 
-fn permissions_ready(app: &AppHandle) -> bool {
+fn can_record(app: &AppHandle) -> bool {
     let all = permissions(app);
     !all.is_empty() && all.iter().filter(|p| p.required).all(|p| p.status == PermissionStatus::Granted)
 }
@@ -452,56 +278,251 @@ fn blind(app: &AppHandle) -> Option<Item> {
     permissions(app).iter().find(|i| i.permission == Permission::Accessibility && i.status != PermissionStatus::Granted).map(item)
 }
 
-/// The phase the app should be in when nothing is happening.
-fn resting(app: &AppHandle, cfg: &config::Config) -> Phase {
-    if !cfg.signed_in() {
-        Phase::Setup
+/// What is left of the setup. The model downloads behind the other two.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum Step {
+    SignIn,
+    Permissions,
+    Models,
+    Ready,
+}
+
+fn step(app: &AppHandle) -> Step {
+    let c = config::load();
+    if !c.signed_in() {
+        Step::SignIn
+    } else if !c.onboarded || !can_record(app) {
+        Step::Permissions
     } else if !app.state::<Shared>().models_ready.load(Ordering::Relaxed) {
-        Phase::Models { done: 0, total: MODELS_TOTAL, error: None }
-    } else if !cfg.onboarded || !permissions_ready(app) {
-        Phase::Permissions { items: vec![] }
+        Step::Models
     } else {
-        Phase::Idle
+        Step::Ready
     }
 }
 
-// --- commands (called from ui/app.js) ----------------------------------------------------------------------------
+pub(crate) fn ready(app: &AppHandle) -> bool {
+    step(app) == Step::Ready
+}
+
+// --- what the windows show ------------------------------------------------------------------------------------------
 
 #[derive(Serialize)]
-struct Status {
-    #[serde(flatten)]
-    phase: Phase,
-    pending: usize,
+struct RecordingView {
+    title: Option<String>,
+    app_name: Option<String>,
+    started_at: String,
+    /// It ends with its call; one started by hand has none.
+    has_call: bool,
+    live: bool,
     muted: bool,
     paused: bool,
-    /// The first setup was seen through.
+    speaking: Vec<String>,
+}
+
+/// A row of "Recent calls".
+#[derive(Serialize)]
+struct Row {
+    meeting_id: Option<String>,
+    recording_id: Option<String>,
+    title: Option<String>,
+    at: String,
+    /// "soon" (its notes are on the way), "waiting" (for the connection), "failed"; none when there is nothing to say.
+    state: Option<&'static str>,
+}
+
+/// The card on the screen, the most urgent first.
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum CardView {
+    Call {
+        call: Call,
+        name: Option<String>,
+        matches: Option<Vec<Match>>,
+        /// The call that just ended, kept safe: its name, when it has one.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        saved: Option<Option<String>>,
+    },
+    Update { version: String },
+    #[serde(untagged)]
+    Told(Card),
+}
+
+fn card(app: &AppHandle) -> Option<CardView> {
+    let s = app.state::<Shared>();
+    let i = s.inner.lock().unwrap();
+    if let Some(a) = &i.asked {
+        let saved = i.last.as_ref().filter(|(_, t)| i.recording.is_none() && t.elapsed() < Duration::from_secs(15 * 60)).map(|(id, _)| i.known.get(id).and_then(|k| k.title.clone()));
+        return Some(CardView::Call { name: a.call.name(), call: a.call.clone(), matches: a.matches.clone(), saved });
+    }
+    // The rest waits for the end of the call: nothing in it can't.
+    if i.recording.is_some() {
+        return None;
+    }
+    if let Some((c, _)) = i.cards.first() {
+        return Some(CardView::Told(c.clone()));
+    }
+    drop(i);
+    update::offered(app).map(|version| CardView::Update { version })
+}
+
+/// Puts up a card, unless it's already there; what went wrong before what went well.
+fn tell(app: &AppHandle, c: Card) {
+    let s = app.state::<Shared>();
+    let mut i = s.inner.lock().unwrap();
+    if !i.cards.iter().any(|(x, _)| *x == c) {
+        if matches!(c, Card::Notes { .. }) { i.cards.push((c, Instant::now())) } else { i.cards.insert(0, (c, Instant::now())) }
+    }
+    drop(i);
+    changed(app);
+}
+
+fn untell(app: &AppHandle, f: impl Fn(&Card) -> bool) {
+    app.state::<Shared>().inner.lock().unwrap().cards.retain(|(c, _)| !f(c));
+    changed(app);
+}
+
+#[derive(Serialize)]
+struct View {
+    app: &'static str,
+    dev: bool,
+    version: String,
+    /// The interface's language now.
+    lang: &'static str,
+    step: Step,
     onboarded: bool,
-    /// A newer version, while the card offers it.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    update: Option<String>,
-    /// The Accessibility permission, while it is missing: nobody in the call gets a name without it.
-    #[serde(skip_serializing_if = "Option::is_none")]
+    /// In the setup's order; filled in while it's going on.
+    permissions: Vec<Item>,
+    models: ModelsState,
+    recording: Option<RecordingView>,
+    recent: Vec<Row>,
+    waiting: usize,
     blind: Option<Item>,
+    card: Option<CardView>,
+    /// A newer version, when there is one.
+    update: Option<String>,
+    dictation: DictationView,
+}
+
+#[derive(Serialize)]
+struct ModelsState {
+    done: u64,
+    total: u64,
+    error: Option<String>,
+}
+
+#[derive(Serialize)]
+struct DictationView {
+    on: bool,
+    shortcut: String,
+    problem: Option<dictation::Problem>,
 }
 
 #[tauri::command]
-fn status(app: AppHandle, state: State<'_, Shared>) -> Status {
-    let current = state.inner.lock().unwrap().phase.clone();
-    let mut phase = current.unwrap_or_else(|| resting(&app, &config::load()));
-    // Idle with a permission missing (revoked in System Settings, or set up before it was asked for): back to the
-    // permissions step. Only what the window shows: calls are still noticed.
+async fn state(app: AppHandle) -> View {
+    let c = config::load();
+    let s = app.state::<Shared>();
+    let step = step(&app);
     let blind = blind(&app);
-    if matches!(phase, Phase::Idle) && (!permissions_ready(&app) || (blind.is_some() && !config::load().unnamed)) {
-        phase = Phase::Permissions { items: vec![] };
+    let permissions = if step == Step::Permissions { permissions(&app).iter().filter(|i| i.required || i.permission == Permission::Accessibility).map(item).collect() } else { vec![] };
+    let card = card(&app);
+    let i = s.inner.lock().unwrap();
+    let recording = i.recording.as_ref().map(|r| {
+        let k = i.known.get(&r.id);
+        RecordingView {
+            title: k.and_then(|k| k.title.clone()),
+            app_name: k.and_then(|k| k.call.app_name.clone()),
+            started_at: r.started_at.clone(),
+            has_call: k.is_some_and(|k| k.call.app_id.is_some()),
+            live: r.live && r.register_at.is_none(),
+            muted: s.muted.load(Ordering::Relaxed),
+            paused: s.paused.load(Ordering::Relaxed),
+            speaking: r.speaking.clone(),
+        }
+    });
+    let (done, total) = i.models.unwrap_or_default();
+    View {
+        app: config::APP,
+        dev: DEV,
+        version: app.package_info().version.to_string(),
+        lang: i18n::locale(),
+        step,
+        onboarded: c.onboarded,
+        permissions,
+        models: ModelsState { done, total, error: i.models_error.clone() },
+        recording,
+        recent: rows(&i),
+        waiting: i.jobs.waiting(),
+        blind: blind.filter(|_| !c.unnamed || !c.onboarded),
+        card,
+        update: update::available(),
+        dictation: DictationView { on: c.dictation.on, shortcut: c.dictation.shortcut, problem: dictation::problem() },
     }
-    match &mut phase {
-        Phase::Permissions { items } => *items = permissions(&app).iter().filter(|i| i.required || i.permission == Permission::Accessibility).map(item).collect(),
-        Phase::Models { done, .. } => *done = state.model_bytes.load(Ordering::Relaxed),
-        _ => {}
-    }
-    let pending = state.inner.lock().unwrap().pending;
-    Status { phase, pending, muted: state.muted.load(Ordering::Relaxed), paused: state.paused.load(Ordering::Relaxed), onboarded: config::load().onboarded, update: update::offered(&app), blind }
 }
+
+/// The last calls: the server's, with what is still happening to them, and above them those it doesn't have yet.
+fn rows(i: &Inner) -> Vec<Row> {
+    let now_recorded = i.recording.as_ref().and_then(|r| i.known.get(&r.id)).and_then(|k| k.meeting_id.clone());
+    let jobs: Vec<(&str, &Known, &'static str)> = i
+        .jobs
+        .all()
+        .filter_map(|(id, s)| {
+            let state = match s {
+                Stage::Failed => "failed",
+                Stage::Waiting { tries: 1.., .. } => "waiting",
+                _ => "soon",
+            };
+            Some((id, i.known.get(id)?, state))
+        })
+        .collect();
+    let mut out: Vec<Row> = jobs
+        .iter()
+        .filter(|(_, k, _)| k.meeting_id.as_ref().is_none_or(|m| !i.recent.iter().any(|r| r.id == *m)))
+        .map(|(id, k, state)| Row { meeting_id: k.meeting_id.clone(), recording_id: Some(id.to_string()), title: k.title.clone(), at: k.started_at.clone(), state: Some(state) })
+        .collect();
+    out.extend(i.recent.iter().filter(|m| Some(&m.id) != now_recorded.as_ref() && !m.live).map(|m| {
+        let job = jobs.iter().find(|(_, k, _)| k.meeting_id.as_ref() == Some(&m.id));
+        Row { meeting_id: Some(m.id.clone()), recording_id: job.map(|j| j.0.to_string()), title: m.title.clone(), at: m.starts_at.clone(), state: job.map(|j| j.2) }
+    }));
+    out.sort_by(|a, b| b.at.cmp(&a.at));
+    out.truncate(5);
+    out
+}
+
+/// The server's list again, when it may have changed and somebody is looking.
+fn refresh_recent(app: &AppHandle, older_than: Duration) {
+    let s = app.state::<Shared>();
+    {
+        let mut i = s.inner.lock().unwrap();
+        if i.recent_at.is_some_and(|t| t.elapsed() < older_than) || !config::load().signed_in() {
+            return;
+        }
+        i.recent_at = Some(Instant::now());
+    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        match api::recent(&config::load(), 8).await {
+            Ok(list) => {
+                app.state::<Shared>().inner.lock().unwrap().recent = list;
+                changed(&app);
+            }
+            Err(e) => eprintln!("recent meetings: {e}"),
+        }
+    });
+}
+
+/// A window with the recent calls is being looked at.
+#[tauri::command]
+fn looked(app: AppHandle) {
+    refresh_recent(&app, Duration::from_secs(10));
+}
+
+#[tauri::command]
+async fn app_icon(bundle_id: String) -> Option<String> {
+    tauri::async_runtime::spawn_blocking(move || icons::of(&bundle_id)).await.ok().flatten()
+}
+
+// --- settings ---------------------------------------------------------------------------------------------------------
 
 #[derive(Serialize)]
 struct ConfigView {
@@ -510,6 +531,7 @@ struct ConfigView {
     web_url: String,
     signed_in: bool,
     account: String,
+    ui_language: String,
     languages: Vec<String>,
     keep_audio: bool,
     voice_hq: bool,
@@ -520,19 +542,23 @@ struct ConfigView {
     vocabulary: String,
     live: bool,
     mics: Vec<String>,
+    dictation: config::Dictation,
+    permissions: Vec<Item>,
 }
 
 #[tauri::command]
 async fn get_config(app: AppHandle) -> ConfigView {
     let c = config::load();
+    let perms = permissions(&app);
     // Listing the microphones is enough for macOS to ask for one: not before the person allowed it, in its step.
-    let allowed = permissions(&app).iter().any(|p| p.permission == Permission::Microphone && p.status == PermissionStatus::Granted);
+    let allowed = perms.iter().any(|p| p.permission == Permission::Microphone && p.status == PermissionStatus::Granted);
     ConfigView {
         signed_in: c.signed_in(),
         api_url: c.api_url,
         auth_url: c.auth_url,
         web_url: c.web_url,
         account: c.account,
+        ui_language: c.ui_language,
         languages: config::languages(&c.languages),
         keep_audio: c.keep_audio,
         share_reader_dumps: c.share_reader_dumps,
@@ -543,7 +569,29 @@ async fn get_config(app: AppHandle) -> ConfigView {
         vocabulary: c.vocabulary,
         live: c.live,
         mics: engine(&app).ok().filter(|_| allowed).and_then(|e| e.list_devices().ok()).unwrap_or_default(),
+        dictation: c.dictation,
+        permissions: perms.iter().map(item).collect(),
     }
+}
+
+/// What a click in Settings changed; the rest stays.
+#[derive(Deserialize)]
+struct Patch {
+    api_url: Option<String>,
+    auth_url: Option<String>,
+    web_url: Option<String>,
+    ui_language: Option<String>,
+    languages: Option<Vec<String>>,
+    keep_audio: Option<bool>,
+    share_reader_dumps: Option<bool>,
+    voice_hq: Option<bool>,
+    launch_at_login: Option<bool>,
+    on_call: Option<String>,
+    /// Empty: the system's.
+    mic_device: Option<String>,
+    vocabulary: Option<String>,
+    live: Option<bool>,
+    dictation: Option<config::Dictation>,
 }
 
 /// Points the app at a Recordem server (addresses), forgetting the sign-in when the server changes: tokens belong to
@@ -552,7 +600,7 @@ fn set_addresses(c: &mut config::Config, api: &str, auth: &str, web: &str) {
     let clean = |s: &str| s.trim().trim_end_matches('/').to_string();
     let (api, auth) = (clean(api), clean(auth));
     if api != c.api_url || auth != c.auth_url {
-        let _ = oauth::sign_out(c);
+        oauth::forget(c);
     }
     c.api_url = api;
     c.auth_url = auth;
@@ -568,115 +616,6 @@ fn configure_engine(app: &AppHandle, c: &config::Config) {
     }
 }
 
-/// "Sign in": opens the identity provider's sign-in in the browser; it comes back through recordem://oauth.
-async fn begin_login(app: &AppHandle) -> Result<(), String> {
-    let url = oauth::begin().await.map_err(|e| format!("couldn't reach the server: {e}"))?;
-    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
-}
-
-#[tauri::command]
-async fn login(app: AppHandle, api_url: String, auth_url: String, web_url: String) -> Result<(), String> {
-    let mut c = config::load();
-    set_addresses(&mut c, &api_url, &auth_url, &web_url);
-    config::save(&c).map_err(|e| e.to_string())?;
-    configure_engine(&app, &c);
-    begin_login(&app).await
-}
-
-#[tauri::command]
-fn logout(app: AppHandle) -> Result<(), String> {
-    let mut c = config::load();
-    oauth::sign_out(&mut c).map_err(|e| e.to_string())?;
-    set_phase(&app, Phase::Setup);
-    Ok(())
-}
-
-/// After a sign-in: the token works against the API, and who it is (for the window); then the app is ready.
-async fn signed_in(app: &AppHandle) -> Result<String, String> {
-    let mut c = config::load();
-    if let Err(e) = api::me(&c).await {
-        let _ = oauth::sign_out(&mut c);
-        return Err(format!("couldn't sign in: {e}"));
-    }
-    c.account = oauth::who(&c).await.unwrap_or_default();
-    config::save(&c).map_err(|e| e.to_string())?;
-    configure_engine(app, &c);
-    apply_autostart(app, c.launch_at_login);
-    set_phase(app, resting(app, &c));
-    resume(app.clone()).await;
-    Ok(c.account)
-}
-
-/// recordem:// links:
-///   login?api=…&auth=…&web=…   a server's "Connect the recorder" button: set the addresses and sign in
-///   oauth?code=…               the browser coming back from the sign-in
-async fn on_link(app: AppHandle, url: tauri::Url) {
-    let q: std::collections::HashMap<String, String> = url.query_pairs().into_owned().collect();
-    show(&app);
-    let result = match url.host_str() {
-        Some("login") => {
-            let mut c = config::load();
-            if let (Some(api), Some(auth)) = (q.get("api"), q.get("auth")) {
-                set_addresses(&mut c, api, auth, q.get("web").map(String::as_str).unwrap_or(api));
-                let _ = config::save(&c);
-                configure_engine(&app, &c);
-            }
-            begin_login(&app).await
-        }
-        Some("oauth") => match oauth::finish(&url).await {
-            Ok(()) => signed_in(&app).await.map(|who| notify(&app, "Recordem connected", &if who.is_empty() { "Signed in.".into() } else { format!("Signed in as {who}.") })),
-            Err(e) => Err(e.to_string()),
-        },
-        _ => Ok(()),
-    };
-    if let Err(e) = result {
-        set_phase(&app, Phase::Failed { message: e });
-    }
-}
-
-#[derive(Serialize)]
-struct Version {
-    current: String,
-    latest: Option<String>,
-    newer: bool,
-}
-
-/// This build's version, and the newer one the last update check found.
-#[tauri::command]
-async fn version(app: AppHandle) -> Version {
-    let latest = update::available();
-    Version { current: app.package_info().version.to_string(), newer: latest.is_some(), latest }
-}
-
-/// Installs the newer version and restarts (not while a call is recorded or processed).
-#[tauri::command]
-async fn install_update(app: AppHandle) -> Result<(), String> {
-    update::install(app).await.map_err(|e| e.to_string())
-}
-
-#[derive(Deserialize)]
-struct ConfigInput {
-    api_url: String,
-    auth_url: String,
-    web_url: String,
-    languages: Vec<String>,
-    keep_audio: bool,
-    #[serde(default)]
-    share_reader_dumps: bool,
-    #[serde(default = "live_default")]
-    voice_hq: bool,
-    launch_at_login: bool,
-    on_call: String,
-    mic_device: Option<String>,
-    vocabulary: String,
-    #[serde(default = "live_default")]
-    live: bool,
-}
-
-fn live_default() -> bool {
-    true
-}
-
 /// Login item on or off, to match the setting (a LaunchAgent in ~/Library/LaunchAgents).
 fn apply_autostart(app: &AppHandle, on: bool) {
     let a = app.autolaunch();
@@ -684,32 +623,132 @@ fn apply_autostart(app: &AppHandle, on: bool) {
 }
 
 #[tauri::command]
-fn save_config(app: AppHandle, input: ConfigInput) -> Result<(), String> {
-    let mut c = config::load();
-    set_addresses(&mut c, &input.api_url, &input.auth_url, &input.web_url);
-    c.languages = config::languages(&input.languages.join(",")).join(",");
-    c.keep_audio = input.keep_audio;
-    c.share_reader_dumps = input.share_reader_dumps;
-    c.voice_hq = input.voice_hq;
-    c.launch_at_login = input.launch_at_login;
-    c.on_call = match input.on_call.as_str() { "auto" | "off" => input.on_call, _ => "ask".into() };
-    c.mic_device = input.mic_device.filter(|m| !m.is_empty());
-    c.vocabulary = input.vocabulary;
-    c.live = input.live;
-    config::save(&c).map_err(|e| e.to_string())?;
+async fn set_config(app: AppHandle, patch: Patch) -> Result<(), String> {
+    let login = patch.launch_at_login;
+    let c = config::update(|c| {
+        if patch.api_url.is_some() || patch.auth_url.is_some() || patch.web_url.is_some() {
+            let (api, auth, web) = (patch.api_url.unwrap_or(c.api_url.clone()), patch.auth_url.unwrap_or(c.auth_url.clone()), patch.web_url.unwrap_or(c.web_url.clone()));
+            set_addresses(c, &api, &auth, &web);
+        }
+        macro_rules! take { ($($f:ident),*) => { $(if let Some(v) = patch.$f { c.$f = v; })* } }
+        take!(ui_language, keep_audio, share_reader_dumps, voice_hq, launch_at_login, vocabulary, live, dictation);
+        if let Some(l) = patch.languages {
+            c.languages = config::languages(&l.join(",")).join(",");
+        }
+        if let Some(v) = patch.on_call {
+            c.on_call = if matches!(v.as_str(), "auto" | "off") { v } else { "ask".into() };
+        }
+        if let Some(m) = patch.mic_device {
+            c.mic_device = Some(m).filter(|m| !m.is_empty());
+        }
+    })
+    .map_err(failed("err_generic"))?;
+    i18n::pick(&c.ui_language);
     configure_engine(&app, &c);
-    apply_autostart(&app, c.launch_at_login);
-    if !c.signed_in() {
-        set_phase(&app, Phase::Setup);
+    if let Some(on) = login {
+        apply_autostart(&app, on);
     }
+    dictation::send(dictation::In::Settings);
+    changed(&app);
     Ok(())
 }
 
-/// A row of Settings → Model.
+// --- signing in -------------------------------------------------------------------------------------------------------
+
+/// "Sign in": opens the identity provider's sign-in in the browser; it comes back through recordem://oauth.
+async fn begin_login(app: &AppHandle) -> Result<(), String> {
+    let url = oauth::begin().await.map_err(failed("e_server"))?;
+    app.opener().open_url(url, None::<&str>).map_err(failed("err_generic"))
+}
+
+#[tauri::command]
+async fn login(app: AppHandle, api_url: Option<String>, auth_url: Option<String>, web_url: Option<String>) -> Result<(), String> {
+    if let (Some(api), Some(auth), Some(web)) = (api_url, auth_url, web_url) {
+        let c = config::update(|c| set_addresses(c, &api, &auth, &web)).map_err(failed("err_generic"))?;
+        configure_engine(&app, &c);
+    }
+    untell(&app, |c| *c == Card::SignIn);
+    begin_login(&app).await
+}
+
+#[tauri::command]
+fn logout(app: AppHandle) -> Result<(), String> {
+    oauth::sign_out().map_err(failed("err_generic"))?;
+    app.state::<Shared>().inner.lock().unwrap().recent.clear();
+    dictation::send(dictation::In::Settings);
+    changed(&app);
+    Ok(())
+}
+
+/// After a sign-in: the token works against the API, and who it is (for the window); then the app is ready.
+async fn signed_in(app: &AppHandle) -> anyhow::Result<String> {
+    let c = config::load();
+    if let Err(e) = api::me(&c).await {
+        let _ = oauth::sign_out();
+        return Err(e);
+    }
+    let who = oauth::who(&c).await.unwrap_or_default();
+    let c = config::update(|c| c.account = who)?;
+    configure_engine(app, &c);
+    apply_autostart(app, c.launch_at_login);
+    untell(app, |c| *c == Card::SignIn);
+    let st = app.state::<Shared>();
+    let at = st.clock();
+    st.inner.lock().unwrap().jobs.hurry(None, at);
+    get_models(app);
+    resume(app.clone()).await;
+    refresh_recent(app, Duration::ZERO);
+    dictation::send(dictation::In::Settings);
+    Ok(c.account)
+}
+
+/// recordem:// links:
+///   login?api=…&auth=…&web=…   a server's "Connect the recorder" button: set the addresses and sign in
+///   oauth?code=…               the browser coming back from the sign-in
+async fn on_link(app: AppHandle, url: tauri::Url) {
+    let q: HashMap<String, String> = url.query_pairs().into_owned().collect();
+    windows::show_main(&app);
+    let result = match url.host_str() {
+        Some("login") => {
+            if let (Some(api), Some(auth)) = (q.get("api"), q.get("auth"))
+                && let Ok(c) = config::update(|c| set_addresses(c, api, auth, q.get("web").map(String::as_str).unwrap_or(api)))
+            {
+                configure_engine(&app, &c);
+            }
+            begin_login(&app).await
+        }
+        Some("oauth") => match oauth::finish(&url).await {
+            Ok(()) => signed_in(&app).await.map(drop),
+            Err(e) => Err(e),
+        }
+        .map_err(failed("e_signin")),
+        _ => Ok(()),
+    };
+    if let Err(e) = result {
+        let _ = app.emit_to("main", "oops", e);
+    }
+    changed(&app);
+}
+
+// --- updates ----------------------------------------------------------------------------------------------------------
+
+/// Installs the newer version and restarts (not while a call is recorded, transcribed or sent).
+#[tauri::command]
+async fn install_update(app: AppHandle) -> Result<(), String> {
+    if busy(&app) {
+        return Err(t("m_update_after"));
+    }
+    update::install(app).await.map_err(failed("m_update_failed"))
+}
+
+// --- models -----------------------------------------------------------------------------------------------------------
+
+/// A row of Settings → Speech model.
 #[derive(Serialize)]
 struct ModelRow {
     #[serde(flatten)]
     info: recordem_desktop::ModelInfo,
+    best: bool,
     /// Downloading: bytes so far, of how many.
     #[serde(skip_serializing_if = "Option::is_none")]
     progress: Option<(u64, u64)>,
@@ -724,12 +763,18 @@ struct ModelsView {
     asr_live: String,
 }
 
+/// This Mac's model (hardware.rs), worked out once.
+fn best_model() -> &'static str {
+    static BEST: OnceLock<&str> = OnceLock::new();
+    BEST.get_or_init(|| hardware::best(&hardware::this_mac()))
+}
+
 #[tauri::command]
 async fn models(app: AppHandle) -> Result<ModelsView, String> {
     let list = engine(&app)?.list_models().map_err(|e| e.to_string())?;
     let st = app.state::<Shared>();
     let downloads = st.downloads.lock().unwrap().clone();
-    let failed = st.download_error.lock().unwrap().clone();
+    let gone_wrong = st.download_error.lock().unwrap().clone();
     let c = config::load();
     // Settings written before there was a list: "parakeet:v3" is "parakeet".
     let id = |s: &str| if s == "parakeet:v3" { "parakeet".to_string() } else { s.to_string() };
@@ -737,8 +782,9 @@ async fn models(app: AppHandle) -> Result<ModelsView, String> {
         models: list
             .into_iter()
             .map(|info| ModelRow {
+                best: info.id == best_model(),
                 progress: downloads.get(&info.id).copied(),
-                error: failed.as_ref().filter(|(m, _)| *m == info.id).map(|(_, e)| e.clone()),
+                error: gone_wrong.as_ref().filter(|(m, _)| *m == info.id).map(|(_, e)| e.clone()),
                 info,
             })
             .collect(),
@@ -748,62 +794,74 @@ async fn models(app: AppHandle) -> Result<ModelsView, String> {
 }
 
 /// What a failed model download says on screen: the engine's error (a URL, an NSError of 15 lines) goes to the log.
-fn download_failure(error: &str) -> &'static str {
+fn download_failure(error: &str) -> String {
+    eprintln!("downloading a model: {error}");
     let e = error.to_lowercase();
-    if e.contains("no space") || e.contains("disk full") || e.contains("os error 28") {
-        "Couldn't download: not enough space on this Mac."
-    } else {
-        "Couldn't download. Check your connection and try again."
-    }
+    t(if e.contains("no space") || e.contains("disk full") || e.contains("os error 28") { "e_space" } else { "e_download" })
 }
 
 #[tauri::command]
-fn download_model(app: AppHandle, model: String) -> Result<(), String> {
+async fn download_model(app: AppHandle, model: String) -> Result<(), String> {
     let st = app.state::<Shared>();
     *st.download_error.lock().unwrap() = None;
     st.downloads.lock().unwrap().insert(model.clone(), (0, 0));
-    engine(&app)?.download_model(&model).map_err(|e| {
+    let r = engine(&app)?.download_model(&model).map_err(|e| {
         st.downloads.lock().unwrap().remove(&model);
         e.to_string()
-    })
+    });
+    changed(&app);
+    r
 }
 
 #[tauri::command]
-fn cancel_model_download(app: AppHandle, model: String) -> Result<(), String> {
+async fn cancel_model_download(app: AppHandle, model: String) -> Result<(), String> {
     engine(&app)?.cancel_model_download(&model).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
-fn delete_model(app: AppHandle, model: String) -> Result<(), String> {
+async fn delete_model(app: AppHandle, model: String) -> Result<(), String> {
     engine(&app)?.delete_model(&model).map_err(|e| e.to_string())
 }
 
-/// Picks the model for the pass after the call (`slot` "final") or the live draft ("live"). It has to be downloaded.
+/// Picks the model for the pass after the call (`slot` "final") or the live draft, which also writes dictations
+/// ("live"). It has to be downloaded.
 #[tauri::command]
-fn use_model(app: AppHandle, slot: String, model: String) -> Result<(), String> {
+async fn use_model(app: AppHandle, slot: String, model: String) -> Result<(), String> {
     let list = engine(&app)?.list_models().map_err(|e| e.to_string())?;
-    let m = list.iter().find(|m| m.id == model).ok_or_else(|| format!("unknown model {model}"))?;
-    if !m.installed {
-        return Err(format!("{} isn't downloaded yet", m.name));
+    if !list.iter().any(|m| m.id == model && m.installed) {
+        return Err(format!("{model} isn't downloaded yet"));
     }
-    let mut c = config::load();
-    match slot.as_str() {
-        "final" => c.asr_final = model,
-        "live" => c.asr_live = model,
-        _ => return Err(format!("unknown slot {slot}")),
-    }
-    config::save(&c).map_err(|e| e.to_string())?;
+    let c = config::update(|c| if slot == "live" { c.asr_live = model } else { c.asr_final = model }).map_err(failed("err_generic"))?;
     configure_engine(&app, &c);
+    dictation::send(dictation::In::Settings);
     Ok(())
 }
 
-#[tauri::command]
-async fn download_models(app: AppHandle) -> Result<(), String> {
-    app.state::<Shared>().model_bytes.store(0, Ordering::Relaxed);
-    set_phase(&app, Phase::Models { done: 0, total: MODELS_TOTAL, error: None });
-    // Progress, and the end, come as model-download events.
-    engine(&app)?.download_models().map_err(|e| e.to_string())
+/// The first setup's download, by itself once they signed in: it runs while the permissions are given.
+fn get_models(app: &AppHandle) {
+    let st = app.state::<Shared>();
+    {
+        let mut i = st.inner.lock().unwrap();
+        if st.models_ready.load(Ordering::Relaxed) || (i.models.is_some() && i.models_error.is_none()) {
+            return;
+        }
+        i.models = Some((0, 0));
+        i.models_error = None;
+    }
+    if let Ok(e) = engine(app)
+        && let Err(e) = e.download_models()
+    {
+        st.inner.lock().unwrap().models_error = Some(download_failure(&e.to_string()));
+    }
+    changed(app);
 }
+
+#[tauri::command]
+async fn download_models(app: AppHandle) {
+    get_models(&app);
+}
+
+// --- permissions ------------------------------------------------------------------------------------------------------
 
 /// Asks macOS for one permission (its prompt, or its pane in System Settings once refused).
 #[tauri::command]
@@ -813,17 +871,12 @@ async fn request_permission(app: AppHandle, id: String) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || e.request_permission(p)).await.map_err(|e| e.to_string())?.map_err(|e| e.to_string())?;
     // The window asks right after: the answer, not the cache.
     *app.state::<Shared>().perms.lock().unwrap() = vec![];
+    changed(&app);
     Ok(())
 }
 
-/// Every permission with its status, for Settings → Permissions.
 #[tauri::command]
-fn permission_list(app: AppHandle) -> Vec<Item> {
-    permissions(&app).iter().map(item).collect()
-}
-
-#[tauri::command]
-fn open_permission(app: AppHandle, id: String) {
+async fn open_permission(app: AppHandle, id: String) {
     if let (Ok(e), Some(p)) = (engine(&app), permission(&id)) {
         let _ = e.open_permission_settings(p);
     }
@@ -831,97 +884,162 @@ fn open_permission(app: AppHandle, id: String) {
 
 /// "Continue" on the permissions step (the required ones granted), `unnamed` without Accessibility.
 #[tauri::command]
-fn finish_onboarding(app: AppHandle, unnamed: bool) -> Result<(), String> {
+async fn finish_onboarding(app: AppHandle, unnamed: bool) -> Result<(), String> {
     *app.state::<Shared>().perms.lock().unwrap() = vec![];
-    if !permissions_ready(&app) {
-        return Err("the microphone and system audio permissions are needed to record".into());
+    if !can_record(&app) {
+        return Err(t("o_perms_sub"));
     }
-    let mut c = config::load();
-    c.onboarded = true;
-    c.unnamed = unnamed;
-    config::save(&c).map_err(|e| e.to_string())?;
-    set_phase(&app, resting(&app, &c));
+    config::update(|c| (c.onboarded, c.unnamed) = (true, unnamed)).map_err(failed("err_generic"))?;
+    get_models(&app);
+    changed(&app);
     Ok(())
 }
 
-/// "Record now" without a detected call, or the detector's call: ask the API what it is.
-#[tauri::command]
-async fn lookup(app: AppHandle, call: Option<Call>) -> Result<(), String> {
-    detected(app, call, false).await
-}
+// --- recording --------------------------------------------------------------------------------------------------------
 
-/// `auto`: called for the engine's call (may start recording on its own), not by a click.
-async fn detected(app: AppHandle, call: Option<Call>, auto: bool) -> Result<(), String> {
-    let call = call.unwrap_or_default();
-    set_phase(&app, Phase::Detected { call: call.clone(), matches: None, error: None });
-    let c = config::load();
-    let req = api::ContextRequest { at: now(), url: call.url.as_deref(), app: call.app.as_deref(), title: call.title.as_deref() };
-    let (matches, error) = match api::context(&c, &req).await {
-        Ok(m) => (Some(m), None),
-        Err(e) => (Some(vec![]), Some(format!("couldn't look up this call: {e}"))),
-    };
-    // Only fill in if the user is still looking at this call.
-    let st = app.state::<Shared>();
-    if !matches!(st.inner.lock().unwrap().phase, Some(Phase::Detected { .. })) {
-        return Ok(());
-    }
-    // "auto": a detected call that is clearly one meeting (same link, or the only one of yours now) starts by itself.
-    let sure = matches.as_ref().and_then(|m| match m.as_slice() {
+/// The call's one clear meeting: the same link, or the only one of yours now.
+fn sure(matches: &[Match]) -> Option<Match> {
+    match matches {
         [one] => Some(one.clone()),
         [first, ..] if first.matched_by == "link" => Some(first.clone()),
         _ => None,
-    });
-    set_phase(&app, Phase::Detected { call: call.clone(), matches, error });
-    if let (true, true, Some(m)) = (auto, c.on_call == "auto", sure) {
-        notify(&app, "Recording", &format!("{}. Let the others know the call is being recorded.", m.title.as_deref().unwrap_or("This call")));
-        return start(app, Some(m.meeting_id)).await;
     }
-    Ok(())
 }
 
+async fn look_up(call: &Call) -> anyhow::Result<Vec<Match>> {
+    api::context(&config::load(), &api::ContextRequest { at: now(), url: call.url.as_deref(), app: call.app.as_deref(), title: call.title.as_deref() }).await
+}
+
+/// A call the engine noticed. It says so once per call, so it is asked about whatever else is going on: the last call
+/// may still be transcribed behind it. One that starts during a recording is asked about when it surely is a call
+/// (a browser also takes the microphone for other things): "Record" ends the first.
+fn on_call(app: &AppHandle, window: Window) {
+    let on_call = config::load().on_call;
+    if on_call == "off" || !ready(app) {
+        return;
+    }
+    let st = app.state::<Shared>();
+    {
+        let mut i = st.inner.lock().unwrap();
+        if i.asked.is_some() || (i.recording.is_some() && window.platform.is_none()) {
+            return;
+        }
+        i.asked = Some(Asked { call: Call::of(&window), matches: None });
+    }
+    changed(app);
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let call = Call::of(&window);
+        let matches = look_up(&call).await.unwrap_or_else(|e| {
+            eprintln!("couldn't look up this call: {e}");
+            vec![]
+        });
+        let one = sure(&matches);
+        let st = app.state::<Shared>();
+        {
+            // Only if it's still being asked about.
+            let mut i = st.inner.lock().unwrap();
+            let Some(a) = i.asked.as_mut().filter(|a| a.call.window_id == call.window_id) else { return };
+            a.matches = Some(matches);
+        }
+        changed(&app);
+        if let (true, Some(m), false) = (on_call == "auto", one, st.recording()) {
+            let title = m.title.clone().unwrap_or_else(|| t("untitled"));
+            match begin(&app, call, Some(m)).await {
+                Ok(_) => notify(&app, &format!("{}: {title}", t("recording")), &t("o_tell")),
+                Err(e) => eprintln!("couldn't record by itself: {e}"),
+            }
+        }
+    });
+}
+
+/// "Record" on the card, linked to one of the meetings it offered, or to a new one.
 #[tauri::command]
-async fn start(app: AppHandle, meeting_id: Option<String>) -> Result<(), String> {
-    let st = app.state::<Shared>().inner().clone();
-    let (call, matches) = match st.inner.lock().unwrap().phase.clone() {
-        Some(Phase::Detected { call, matches, .. }) => (call, matches.unwrap_or_default()),
-        Some(Phase::Recording { .. }) => return Err("already recording".into()),
-        _ => (Call::default(), vec![]),
-    };
-    let picked = meeting_id.as_ref().and_then(|id| matches.into_iter().find(|m| &m.meeting_id == id));
-    let title = picked.as_ref().and_then(|m| m.title.clone()).or_else(|| call.title.as_deref().and_then(recordem_desktop::meeting_title));
-    let cfg = config::load();
-    let e = engine(&app)?;
-    // The call's own window when the engine saw it (participants and mute come from it); one of its own otherwise.
-    let window_id = match call.window_id.clone() {
-        Some(w) => w,
-        None => e.prepare_desktop_audio_recording().map_err(|e| e.to_string())?,
-    };
+async fn record(app: AppHandle, meeting_id: Option<String>) -> Result<(), String> {
+    let asked = app.state::<Shared>().inner.lock().unwrap().asked.clone().ok_or_else(|| t("m_gone"))?;
+    let picked = meeting_id.and_then(|id| asked.matches.unwrap_or_default().into_iter().find(|m| m.meeting_id == id));
+    begin(&app, asked.call, picked).await.map(drop)
+}
+
+/// "Record now", with no call noticed: it starts at once, and lands on the meeting of yours that is now, if one is.
+#[tauri::command]
+async fn record_now(app: AppHandle) -> Result<(), String> {
+    if app.state::<Shared>().inner.lock().unwrap().asked.is_some() {
+        // A call is being asked about: that is the one.
+        let first = app.state::<Shared>().inner.lock().unwrap().asked.as_ref().and_then(|a| a.matches.as_ref()?.first().map(|m| m.meeting_id.clone()));
+        return record(app, first).await;
+    }
+    begin(&app, Call::default(), None).await.map(drop)
+}
+
+async fn begin(app: &AppHandle, call: Call, picked: Option<Match>) -> Result<String, String> {
+    let st = app.state::<Shared>();
+    if st.starting.swap(true, Ordering::Relaxed) {
+        return Err(String::new());
+    }
+    let r = begin_one(app, call, picked).await.map_err(failed("e_start"));
+    st.starting.store(false, Ordering::Relaxed);
+    changed(app);
+    r
+}
+
+async fn begin_one(app: &AppHandle, call: Call, picked: Option<Match>) -> anyhow::Result<String> {
+    let st = app.state::<Shared>();
+    let e = engine(app).map_err(anyhow::Error::msg)?;
+    // Another call is being recorded: that one ends first (its audio is closed in a moment; the rest goes on behind).
+    if st.recording() {
+        stop(app.clone());
+        for _ in 0..200 {
+            if !st.recording() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        anyhow::ensure!(!st.recording(), "the last recording didn't stop");
+    }
+    let title = picked.as_ref().and_then(|m| m.title.clone()).or_else(|| call.name());
+    let now_button = call.window_id.is_none();
+    let meeting_id = picked.map(|m| m.meeting_id);
     let id = uuid::Uuid::new_v4().to_string();
     let started_at = now();
-    let meeting_id = picked.map(|m| m.meeting_id);
-    // It starts right away, before the server answers: its upload token follows (register), and offline it waits.
-    e.start_recording(&StartRecording {
-        window_id: window_id.clone(),
+    let start = StartRecording {
+        window_id: String::new(),
         upload_token: None,
         recording_id: Some(id.clone()),
         metadata: serde_json::json!({ "meeting_id": meeting_id, "title": title }),
+    };
+    // It starts right away, before the server answers: its upload token follows (register), and offline it waits.
+    let wanted = call.window_id.clone();
+    let window_id = tauri::async_runtime::spawn_blocking(move || -> anyhow::Result<String> {
+        // The call's own window when the engine saw it (participants and mute come from it); one of its own otherwise.
+        let window_id = match wanted {
+            Some(w) => w,
+            None => e.prepare_desktop_audio_recording()?,
+        };
+        e.start_recording(&StartRecording { window_id: window_id.clone(), ..start })?;
+        Ok(window_id)
     })
-    .map_err(|e| e.to_string())?;
+    .await??;
     st.muted.store(false, Ordering::Relaxed);
     st.paused.store(false, Ordering::Relaxed);
     {
-        let mut inner = st.inner.lock().unwrap();
-        inner.recording = Some(Recorded { id: id.clone(), window_id });
-        inner.known.insert(id.clone(), Known { started_at: started_at.clone(), call: call.clone(), meeting_id, title: title.clone(), warning: None });
+        let mut i = st.inner.lock().unwrap();
+        i.asked = None;
+        i.recording = Some(Recorded { id: id.clone(), window_id, started_at: started_at.clone(), live: config::load().live, speaking: vec![], register_at: Some(u64::MAX) });
+        i.known.insert(id.clone(), Known { started_at, call: call.clone(), meeting_id, title });
     }
-    set_phase(&app, Phase::Recording { id: id.clone(), started_at, title, app_name: call.app_name, live: cfg.live });
-    let app2 = app.clone();
+    let (app2, id2) = (app.clone(), id.clone());
     tauri::async_runtime::spawn(async move {
-        if let Err(e) = register(&app2, &id).await {
-            eprintln!("recording {id} not on the server yet: {e}");
+        if now_button
+            && let Ok(matches) = look_up(&call).await
+            && let Some(m) = sure(&matches)
+            && let Some(k) = app2.state::<Shared>().inner.lock().unwrap().known.get_mut(&id2)
+        {
+            (k.meeting_id, k.title) = (Some(m.meeting_id), m.title);
         }
+        register_now(&app2, &id2).await;
     });
-    Ok(())
+    Ok(id)
 }
 
 /// What is known of a recording; one left by an earlier run is read from the engine, as it may ask for a token before
@@ -939,12 +1057,12 @@ async fn known(app: &AppHandle, id: &str) -> anyhow::Result<Known> {
 /// A recording an earlier run left behind, as the engine kept it.
 fn left_behind(p: &recordem_desktop::Pending) -> Known {
     let s = |k: &str| p.metadata.get(k).and_then(|v| v.as_str()).map(String::from);
-    Known { started_at: p.started_at.clone(), call: Call { window_id: None, ..Call::of(&p.window) }, meeting_id: s("meeting_id"), title: s("title"), warning: None }
+    Known { started_at: p.started_at.clone(), call: Call { window_id: None, ..Call::of(&p.window) }, meeting_id: s("meeting_id"), title: s("title") }
 }
 
 /// Creates the recording on the server (idempotent by id) with an upload token, and hands the token to the engine,
 /// which sends with it. Also how a recording whose token expired gets a fresh one.
-async fn register(app: &AppHandle, id: &str) -> anyhow::Result<String> {
+async fn register(app: &AppHandle, id: &str) -> anyhow::Result<()> {
     let k = known(app, id).await?;
     let cfg = config::load();
     let r = api::create(&cfg, &api::NewRecording {
@@ -971,38 +1089,98 @@ async fn register(app: &AppHandle, id: &str) -> anyhow::Result<String> {
     let e = engine(app).map_err(anyhow::Error::msg)?;
     let id = id.to_string();
     tauri::async_runtime::spawn_blocking(move || e.set_upload_token(&id, &token)).await??;
-    Ok(r.meeting_id)
+    Ok(())
 }
 
-/// The meeting being recorded, in the portal (its transcript grows live there).
-#[tauri::command]
-async fn open_live(app: AppHandle) -> Result<(), String> {
-    let inner = app.state::<Shared>().inner.lock().unwrap().recording.clone();
-    let id = match inner {
-        Some(r) => app.state::<Shared>().inner.lock().unwrap().known.get(&r.id).and_then(|k| k.meeting_id.clone()).ok_or("the recording isn't on the server yet")?,
-        None => return Err("nothing is being recorded".into()),
+/// `register`, and what its failure means: the server out of reach is tried again later, and a sign-in that ran out is
+/// said, once.
+async fn register_now(app: &AppHandle, id: &str) {
+    let r = register(app, id).await;
+    let st = app.state::<Shared>();
+    let at = st.clock();
+    {
+        let mut i = st.inner.lock().unwrap();
+        match i.recording.as_mut().filter(|rec| rec.id == id) {
+            Some(rec) => rec.register_at = r.is_err().then_some(at + 30),
+            None if r.is_err() => i.jobs.unsent(id, at),
+            None => {}
+        }
+    }
+    if let Err(e) = r {
+        eprintln!("recording {id} not on the server yet: {e}");
+        if !config::load().signed_in() {
+            tell(app, Card::SignIn);
+        }
+    }
+    changed(app);
+}
+
+/// Once a second: the time beside the icon, and whatever is due for the recordings behind it.
+fn every_second(app: &AppHandle) {
+    tray::clock(app);
+    let st = app.state::<Shared>();
+    let at = st.clock();
+    let (due, live) = {
+        let mut i = st.inner.lock().unwrap();
+        let before = i.cards.len();
+        i.cards.retain(|(c, since)| !matches!(c, Card::Notes { .. }) || since.elapsed() < NOTES_CARD);
+        if i.cards.len() != before {
+            changed(app);
+        }
+        let live = i.recording.as_mut().filter(|r| r.register_at.is_some_and(|t| t <= at)).map(|r| {
+            r.register_at = Some(u64::MAX);
+            r.id.clone()
+        });
+        (if config::load().signed_in() { i.jobs.due(at) } else { vec![] }, live)
     };
-    open(app, id)
+    for id in live.into_iter().chain(due.iter().filter_map(|d| if let Due::Send(id) = d { Some(id.clone()) } else { None })) {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move { register_now(&app, &id).await });
+    }
+    for id in due.into_iter().filter_map(|d| if let Due::Notes(id) = d { Some(id) } else { None }) {
+        tauri::async_runtime::spawn(look_for_notes(app.clone(), id));
+    }
+}
+
+async fn look_for_notes(app: AppHandle, id: String) {
+    let c = config::load();
+    let found = api::notes_ready(&c, &id).await.unwrap_or_else(|e| {
+        eprintln!("notes of {id}: {e}");
+        false
+    });
+    let st = app.state::<Shared>();
+    let k = {
+        let at = st.clock();
+        let mut i = st.inner.lock().unwrap();
+        i.jobs.looked(&id, found, at);
+        i.known.get(&id).cloned().unwrap_or_default()
+    };
+    if found && let Some(meeting_id) = k.meeting_id {
+        let title = api::meeting(&c, &meeting_id).await.ok().and_then(|m| m.title).or(k.title);
+        tell(&app, Card::Notes { meeting_id, title });
+        refresh_recent(&app, Duration::ZERO);
+    }
 }
 
 #[tauri::command]
-fn toggle_mute(app: AppHandle) {
+async fn toggle_mute(app: AppHandle) {
     let on = !app.state::<Shared>().muted.load(Ordering::Relaxed);
-    show_muted(&app, on);
     if let Ok(e) = engine(&app) {
+        // The engine says so (mute-status), and then it shows.
         let _ = e.set_muted(on);
     }
 }
 
 /// Shown as paused only once the engine says so: nobody should believe it isn't recording when it is.
 #[tauri::command]
-fn toggle_pause(app: AppHandle) -> Result<(), String> {
+async fn toggle_pause(app: AppHandle) -> Result<(), String> {
     let st = app.state::<Shared>();
-    let r = st.inner.lock().unwrap().recording.clone().ok_or("nothing is being recorded")?;
+    let Some(r) = st.inner.lock().unwrap().recording.clone() else { return Ok(()) };
     let on = !st.paused.load(Ordering::Relaxed);
     let e = engine(&app)?;
-    if on { e.pause_recording(&r.window_id) } else { e.resume_recording(&r.window_id) }.map_err(|e| e.to_string())?;
-    show_paused(&app, on);
+    if on { e.pause_recording(&r.window_id) } else { e.resume_recording(&r.window_id) }.map_err(failed("err_generic"))?;
+    st.paused.store(on, Ordering::Relaxed);
+    changed(&app);
     Ok(())
 }
 
@@ -1010,147 +1188,319 @@ fn toggle_pause(app: AppHandle) -> Result<(), String> {
 fn stop(app: AppHandle) {
     let rec = app.state::<Shared>().inner.lock().unwrap().recording.clone();
     if let (Some(r), Ok(e)) = (rec, engine(&app)) {
-        let _ = e.stop_recording(&r.window_id);
+        std::thread::spawn(move || e.stop_recording(&r.window_id));
     }
 }
 
-/// "Not now" on the card that offers a newer version: it asks again tomorrow.
+/// "Try again" on one that failed.
 #[tauri::command]
-fn later(app: AppHandle) {
-    update::later();
-    hide_prompt(&app);
+fn retry(app: AppHandle, recording_id: String) {
+    let st = app.state::<Shared>();
+    let at = st.clock();
+    st.inner.lock().unwrap().jobs.hurry(Some(&recording_id), at);
+    untell(&app, |c| matches!(c, Card::Failed { recording_id: r, .. } if *r == recording_id));
 }
 
-/// From the call prompt: the main window, for the choices the prompt doesn't have.
-#[tauri::command]
-fn show_main(app: AppHandle) {
-    show(&app);
-}
-
+/// ✕ on the card: "not now" for a call or an update, read for the rest.
 #[tauri::command]
 fn dismiss(app: AppHandle) {
-    set_phase(&app, resting(&app, &config::load()));
+    let shown = card(&app);
+    let st = app.state::<Shared>();
+    match shown {
+        Some(CardView::Call { .. }) => st.inner.lock().unwrap().asked = None,
+        Some(CardView::Update { .. }) => update::later(),
+        Some(CardView::Told(c)) => st.inner.lock().unwrap().cards.retain(|(x, _)| *x != c),
+        None => {}
+    }
+    changed(&app);
+}
+
+// --- opening things ---------------------------------------------------------------------------------------------------
+
+/// The window, on one of its pages: "home", "dictation", "settings", "permissions".
+pub(crate) fn show_page(app: &AppHandle, page: &str) {
+    windows::show_main(app);
+    let _ = app.emit_to("main", "page", page);
+}
+
+#[tauri::command]
+fn show(app: AppHandle, page: String) {
+    windows::hide_panel(&app);
+    show_page(&app, &page);
+}
+
+#[tauri::command]
+fn close_panel(app: AppHandle) {
+    windows::close_panel(&app);
 }
 
 /// The portal's home: the calendar and the meetings.
 #[tauri::command]
 fn open_portal(app: AppHandle) -> Result<(), String> {
+    windows::hide_panel(&app);
     let c = config::load();
     let url = if c.web_url.is_empty() { c.api_url } else { c.web_url };
-    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+    app.opener().open_url(url, None::<&str>).map_err(failed("err_generic"))
 }
 
 /// A meeting's page in the portal.
 #[tauri::command]
 fn open(app: AppHandle, meeting_id: String) -> Result<(), String> {
-    let url = api::meeting_url(&config::load(), &meeting_id);
-    app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())
+    windows::hide_panel(&app);
+    untell(&app, |c| matches!(c, Card::Notes { meeting_id: m, .. } if *m == meeting_id));
+    app.opener().open_url(api::meeting_url(&config::load(), &meeting_id), None::<&str>).map_err(failed("err_generic"))
+}
+
+/// The meeting being recorded, in the portal (its transcript grows live there).
+#[tauri::command]
+fn open_live(app: AppHandle) -> Result<(), String> {
+    let id = {
+        let st = app.state::<Shared>();
+        let i = st.inner.lock().unwrap();
+        i.recording.as_ref().and_then(|r| i.known.get(&r.id)).and_then(|k| k.meeting_id.clone())
+    };
+    open(app, id.ok_or_else(|| t("m_waiting"))?)
+}
+
+pub(crate) fn on_menu(app: &AppHandle, id: &str) {
+    let say = |r: Result<(), String>| {
+        if let Err(e) = r {
+            notify(app, config::APP, &e);
+        }
+    };
+    match id {
+        "open" => show_page(app, "home"),
+        "settings" => show_page(app, "settings"),
+        "portal" => say(open_portal(app.clone())),
+        "live" => say(open_live(app.clone())),
+        "record" => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                if let Err(e) = record_now(app.clone()).await {
+                    notify(&app, config::APP, &e);
+                }
+            });
+        }
+        "mute" => drop(tauri::async_runtime::spawn(toggle_mute(app.clone()))),
+        "pause" => drop(tauri::async_runtime::spawn(toggle_pause(app.clone()))),
+        "stop" => stop(app.clone()),
+        "update" => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let result = match update::available() {
+                    Some(_) => install_update(app.clone()).await,
+                    None => update::check(&app).await.map_err(failed("e_server")).map(|v| {
+                        if v.is_none() {
+                            notify(&app, config::APP, &tf("w_newest", &[("v", &app.package_info().version.to_string())]));
+                        }
+                    }),
+                };
+                if let Err(e) = result {
+                    notify(&app, config::APP, &e);
+                }
+            });
+        }
+        "quit" => quit(app),
+        _ => {}
+    }
+}
+
+/// Never drops a recording on the floor: it is closed first. The engine, a process of its own, transcribes and sends
+/// what is left before it goes too.
+fn quit(app: &AppHandle) {
+    let st = app.state::<Shared>();
+    if st.recording() {
+        st.inner.lock().unwrap().quitting = true;
+        stop(app.clone());
+    } else {
+        app.exit(0);
+    }
+}
+
+#[tauri::command]
+fn quit_app(app: AppHandle) {
+    quit(&app);
+}
+
+// --- dictation --------------------------------------------------------------------------------------------------------
+
+/// Another app took the keys: said once, as they were looking at that app and not at ours.
+pub(crate) fn shortcut_taken(app: &AppHandle) {
+    tell(app, Card::Shortcut);
+}
+
+#[tauri::command]
+fn dictation_history() -> Vec<dictation::history::Said> {
+    dictation::history::all()
+}
+
+#[tauri::command]
+fn dictation_clear(app: AppHandle) -> Result<(), String> {
+    dictation::history::clear().map_err(failed("err_generic"))?;
+    let _ = app.emit("dictated", ());
+    Ok(())
+}
+
+#[tauri::command]
+fn copy_text(app: AppHandle, text: String) {
+    let _ = app.run_on_main_thread(move || dictation::paste::copy(&text));
+}
+
+/// Settings waits for a new shortcut to be pressed, or no longer.
+#[tauri::command]
+fn choose_shortcut(on: bool) {
+    dictation::send(dictation::In::Choosing(on));
 }
 
 // --- the engine's events ------------------------------------------------------------------------------------------
 
+/// The recording `id` is closed: it goes on behind, and the app is ready for the next call.
+fn closed(app: &AppHandle, id: &str) {
+    let st = app.state::<Shared>();
+    let quitting = {
+        let mut i = st.inner.lock().unwrap();
+        if i.recording.as_ref().is_none_or(|r| r.id != id) {
+            return;
+        }
+        i.recording = None;
+        i.last = Some((id.into(), Instant::now()));
+        i.jobs.ended(id);
+        i.quitting
+    };
+    st.muted.store(false, Ordering::Relaxed);
+    st.paused.store(false, Ordering::Relaxed);
+    if quitting {
+        app.exit(0);
+    }
+    changed(app);
+}
+
 fn on_event(app: &AppHandle, e: Event) {
+    let st = app.state::<Shared>();
     match e {
         Event::MeetingDetected { window } => on_call(app, window),
         Event::MeetingUpdated { window } => on_named(app, window),
         Event::MeetingClosed { window } => {
-            let st = app.state::<Shared>();
-            let mut inner = st.inner.lock().unwrap();
-            if let Some(Phase::Detected { call, .. }) = &inner.phase
-                && call.window_id.as_deref() == Some(window.id.as_str())
-            {
-                inner.phase = Some(Phase::Idle);
-                drop(inner);
-                if let Some(w) = app.get_webview_window("main") {
-                    let _ = w.set_always_on_top(false);
-                }
-                hide_prompt(app);
+            let mut i = st.inner.lock().unwrap();
+            if i.asked.as_ref().is_some_and(|a| a.call.window_id.as_deref() == Some(window.id.as_str())) {
+                i.asked = None;
+                drop(i);
+                changed(app);
             }
         }
-        Event::RecordingEnded { recording_id, warning, error, .. } => {
-            let st = app.state::<Shared>();
-            let title = {
-                let mut inner = st.inner.lock().unwrap();
-                inner.recording = None;
-                let k = inner.known.entry(recording_id.clone()).or_default();
-                k.warning = warning;
-                k.title.clone()
-            };
-            show_muted(app, false);
-            show_paused(app, false);
-            match error {
-                Some(message) => {
-                    set_phase(app, Phase::Failed { message });
-                    show(app);
-                }
-                None => set_phase(app, Phase::Processing { id: recording_id, progress: 0, step: "transcribing".into(), title }),
+        Event::CaptureEnded { recording_id, .. } => closed(app, &recording_id),
+        Event::RecordingEnded { recording_id, silent, error, .. } => {
+            closed(app, &recording_id);
+            let title = st.inner.lock().unwrap().known.get(&recording_id).and_then(|k| k.title.clone());
+            if let Some(e) = error {
+                eprintln!("recording {recording_id}: {e}");
+                st.inner.lock().unwrap().jobs.failed(&recording_id);
+                tell(app, Card::Failed { recording_id, title });
+            } else if let Some(side) = silent {
+                tell(app, Card::Silent { side, title });
             }
         }
-        Event::UploadStatus { recording_id, status, progress, error } => on_upload(app, recording_id, status, progress, error),
-        Event::MuteStatus { muted, .. } => show_muted(app, muted),
+        Event::UploadStatus { recording_id, status, error, .. } => on_upload(app, recording_id, status, error),
+        Event::MuteStatus { muted, window } => {
+            if st.inner.lock().unwrap().recording.as_ref().is_some_and(|r| r.window_id == window.id) {
+                st.muted.store(muted, Ordering::Relaxed);
+                changed(app);
+            }
+        }
+        Event::RealtimeEvent { recording_id, event, data, .. } if event == "speaker.on" => {
+            let names: Vec<String> = data["names"].as_array().into_iter().flatten().filter_map(|n| n.as_str().map(String::from)).collect();
+            if let Some(r) = st.inner.lock().unwrap().recording.as_mut().filter(|r| r.id == recording_id) {
+                r.speaking = names;
+            }
+            changed(app);
+        }
+        Event::Dictation { id, state, level, text, took_ms, error, .. } => dictation::send(dictation::In::Engine { id, state, level, text, took_ms, error }),
         Event::ModelDownload { model: Some(model), done, ready, error, total } => {
-            let st = app.state::<Shared>();
             if ready || error.is_some() {
                 st.downloads.lock().unwrap().remove(&model);
                 // Cancelled is what they asked for, not a failure.
-                *st.download_error.lock().unwrap() = error.filter(|e| e != "cancelled").map(|e| {
-                    eprintln!("downloading {model}: {e}");
-                    (model, download_failure(&e).to_string())
-                });
+                *st.download_error.lock().unwrap() = error.filter(|e| e != "cancelled").map(|e| (model, download_failure(&e)));
             } else {
                 st.downloads.lock().unwrap().insert(model, (done, total));
             }
+            changed(app);
         }
         Event::ModelDownload { model: None, done, ready, error, total } => {
-            let st = app.state::<Shared>();
-            st.model_bytes.store(done, Ordering::Relaxed);
+            {
+                let mut i = st.inner.lock().unwrap();
+                i.models = Some((done, total));
+                i.models_error = error.as_deref().map(download_failure);
+            }
             if ready {
                 st.models_ready.store(true, Ordering::Relaxed);
-                set_phase(app, resting(app, &config::load()));
-            } else if let Some(error) = error {
-                set_phase(app, Phase::Models { done: 0, total, error: Some(error) });
+                dictation::send(dictation::In::Settings);
             }
+            changed(app);
         }
         Event::PermissionStatus { permission, status } => {
-            let st = app.state::<Shared>();
-            let mut perms = st.perms.lock().unwrap();
-            if let Some(p) = perms.iter_mut().find(|p| p.permission == permission) {
+            if let Some(p) = st.perms.lock().unwrap().iter_mut().find(|p| p.permission == permission) {
                 p.status = status;
             }
-            drop(perms);
-            refresh_tray(app);
+            changed(app);
+            if permission == Permission::Accessibility {
+                dictation::send(dictation::In::Settings);
+            }
             // A menu-bar app has no window open to say it: whoever set it up before this was asked for sees it at the start.
             let c = config::load();
             if permission == Permission::Accessibility && status == PermissionStatus::NotRequested && c.onboarded && !c.unnamed {
-                show(app);
+                show_page(app, "home");
             }
         }
         Event::Error { kind, message } => eprintln!("engine {kind}: {message}"),
-        Event::Shutdown { code } => eprintln!("engine stopped ({code:?})"),
+        Event::Shutdown { code } => {
+            eprintln!("engine stopped ({code:?})");
+            engine_gone(app);
+        }
+        // Started again after it went: what it was told is told again.
+        Event::Hello { .. } if st.engine.get().is_some() => {
+            let app = app.clone();
+            std::thread::spawn(move || {
+                // The client gives it the settings first (`init`).
+                std::thread::sleep(Duration::from_secs(1));
+                dictation::send(dictation::In::Engined);
+                tauri::async_runtime::spawn(resume(app));
+            });
+        }
         _ => {}
     }
+}
+
+/// The engine stopped on its own: the recording it was making stopped with it.
+fn engine_gone(app: &AppHandle) {
+    let rec = {
+        let st = app.state::<Shared>();
+        let mut i = st.inner.lock().unwrap();
+        i.asked = None;
+        let rec = i.recording.take();
+        if let Some(r) = &rec {
+            i.jobs.failed(&r.id);
+        }
+        rec.map(|r| (i.known.get(&r.id).and_then(|k| k.title.clone()), r.id))
+    };
+    if let Some((title, recording_id)) = rec {
+        tell(app, Card::Failed { recording_id, title });
+    }
+    changed(app);
 }
 
 /// The call being recorded showed its name after it started: the recording that had none takes it, and so does its
 /// meeting once the server has it (`register` names it otherwise).
 fn on_named(app: &AppHandle, window: Window) {
     let Some(title) = window.title.as_deref().and_then(recordem_desktop::meeting_title) else { return };
-    let st = app.state::<Shared>();
-    let mut inner = st.inner.lock().unwrap();
-    let Some(id) = inner.recording.as_ref().filter(|r| r.window_id == window.id).map(|r| r.id.clone()) else { return };
-    let Some(k) = inner.known.get_mut(&id).filter(|k| k.title.is_none()) else { return };
-    k.title = Some(title.clone());
-    let meeting_id = k.meeting_id.clone();
-    let phase = match inner.phase.clone() {
-        Some(Phase::Recording { id: rid, started_at, app_name, live, .. }) if rid == id => {
-            Some(Phase::Recording { id: rid, started_at, title: Some(title.clone()), app_name, live })
-        }
-        _ => None,
+    let meeting_id = {
+        let st = app.state::<Shared>();
+        let mut i = st.inner.lock().unwrap();
+        let Some(id) = i.recording.as_ref().filter(|r| r.window_id == window.id).map(|r| r.id.clone()) else { return };
+        let Some(k) = i.known.get_mut(&id).filter(|k| k.title.is_none()) else { return };
+        k.title = Some(title.clone());
+        k.meeting_id.clone()
     };
-    drop(inner);
-    if let Some(p) = phase {
-        set_phase(app, p);
-    }
+    changed(app);
     if let Some(m) = meeting_id {
         tauri::async_runtime::spawn(async move {
             if let Err(e) = api::rename(&config::load(), &m, &title).await {
@@ -1160,77 +1510,32 @@ fn on_named(app: &AppHandle, window: Window) {
     }
 }
 
-/// A call the engine noticed: "Record this call?", unless another call is being asked about or recorded. The engine
-/// says it once per call, so it isn't dropped while the last one is still transcribing or sending (it ends on "sent"
-/// with the new call unasked): `on_upload` leaves the prompt on screen and only notifies.
-fn on_call(app: &AppHandle, window: Window) {
+/// How a recording after its call goes. Only a failure is shown; for the rest the notes card says all there is to say.
+fn on_upload(app: &AppHandle, id: String, status: UploadStatus, error: Option<String>) {
     let st = app.state::<Shared>();
-    if matches!(st.inner.lock().unwrap().phase, Some(Phase::Detected { .. } | Phase::Recording { .. })) {
-        return;
-    }
-    let cfg = config::load();
-    if cfg.on_call == "off" || !matches!(resting(app, &cfg), Phase::Idle) {
-        return;
-    }
-    show_prompt(app);
-    let app2 = app.clone();
-    tauri::async_runtime::spawn(async move {
-        let _ = detected(app2, Some(Call::of(&window)), true).await;
-    });
-}
-
-/// How a recording after its call goes: transcribing, sending, sent; one waiting for a token gets one.
-fn on_upload(app: &AppHandle, id: String, status: UploadStatus, progress: Option<u32>, error: Option<String>) {
-    let st = app.state::<Shared>();
-    let (k, busy) = {
-        let inner = st.inner.lock().unwrap();
-        let busy = matches!(inner.phase, Some(Phase::Recording { .. }) | Some(Phase::Detected { .. }));
-        (inner.known.get(&id).cloned().unwrap_or_default(), busy)
+    let at = st.clock();
+    let (needs_them, moved) = {
+        let mut i = st.inner.lock().unwrap();
+        let before = i.jobs.stage(&id).cloned();
+        let needs_them = i.jobs.status(&id, status, at);
+        (needs_them, before != i.jobs.stage(&id).cloned())
     };
-    match status {
-        // Left by an earlier run, while the engine is still starting: `resume` takes care of it.
-        UploadStatus::Waiting if st.engine.get().is_none() => {}
-        UploadStatus::Waiting => {
-            let app = app.clone();
-            tauri::async_runtime::spawn(async move {
-                if let Err(e) = register(&app, &id).await {
-                    refresh_pending(&app);
-                    if !matches!(app.state::<Shared>().inner.lock().unwrap().phase, Some(Phase::Recording { .. }) | Some(Phase::Detected { .. })) {
-                        set_phase(&app, Phase::Failed { message: format!("couldn't send it ({e}). It stays on this Mac and I'll try again when the app opens.") });
-                        show(&app);
-                    }
-                }
-            });
-        }
-        UploadStatus::Transcribing | UploadStatus::Uploading if !busy => {
-            let step = if status == UploadStatus::Transcribing { "transcribing" } else { "sending" };
-            set_phase(app, Phase::Processing { id, progress: progress.unwrap_or(0), step: step.into(), title: k.title });
-        }
-        UploadStatus::Done => {
-            refresh_pending(app);
-            notify(app, "Transcript sent", k.title.as_deref().unwrap_or("Untitled meeting"));
-            if !busy {
-                let quiet = k.warning.is_none();
-                set_phase(app, Phase::Done { title: k.title, meeting_id: k.meeting_id, warning: k.warning });
-                if !quiet {
-                    show(app);
-                }
-            }
-        }
-        UploadStatus::Failed => {
-            refresh_pending(app);
-            if !busy {
-                set_phase(app, Phase::Failed { message: error.unwrap_or_else(|| "couldn't send it".into()) });
-                show(app);
-            }
-        }
-        _ => {}
+    if let Some(e) = error {
+        eprintln!("recording {id}: {e}");
     }
-}
-
-fn refresh_pending(app: &AppHandle) {
-    let n = engine(app).ok().and_then(|e| e.pending().ok()).map(|p| p.len()).unwrap_or(0);
-    app.state::<Shared>().inner.lock().unwrap().pending = n;
+    if status == UploadStatus::Done {
+        refresh_recent(app, Duration::ZERO);
+    }
+    if needs_them {
+        let app = app.clone();
+        tauri::async_runtime::spawn(async move {
+            let title = known(&app, &id).await.ok().and_then(|k| k.title);
+            tell(&app, Card::Failed { recording_id: id, title });
+        });
+    } else if moved {
+        // Transcribing says how far it is every second: only a change of step is news.
+        changed(app);
+    }
 }
 
 /// Recordings an earlier run left behind: the engine resumes those it can send; those without a usable token (made
@@ -1238,18 +1543,18 @@ fn refresh_pending(app: &AppHandle) {
 async fn resume(app: AppHandle) {
     let Ok(e) = engine(&app) else { return };
     let pending = tauri::async_runtime::spawn_blocking(move || e.pending()).await.ok().and_then(Result::ok).unwrap_or_default();
-    app.state::<Shared>().inner.lock().unwrap().pending = pending.len();
-    if !config::load().signed_in() {
-        return;
-    }
-    for p in pending {
-        app.state::<Shared>().inner.lock().unwrap().known.entry(p.recording_id.clone()).or_insert_with(|| left_behind(&p));
-        if p.needs_token && p.ended_at.is_some()
-            && let Err(e) = register(&app, &p.recording_id).await
-        {
-            eprintln!("recording {} not sent yet: {e}", p.recording_id);
+    let st = app.state::<Shared>();
+    let at = st.clock();
+    {
+        let mut i = st.inner.lock().unwrap();
+        for p in pending.iter().filter(|p| p.ended_at.is_some()) {
+            i.known.entry(p.recording_id.clone()).or_insert_with(|| left_behind(p));
+            if p.needs_token && !matches!(i.jobs.stage(&p.recording_id), Some(Stage::Transcribing | Stage::Sending)) {
+                i.jobs.status(&p.recording_id, UploadStatus::Waiting, at);
+            }
         }
     }
+    changed(&app);
 }
 
 /// Where recordem-desktop is: $RECORDEM_DESKTOP, or next to this app's executable (bundled as a sidecar).
@@ -1265,8 +1570,8 @@ fn start_engine(app: &AppHandle) -> Result<(), String> {
     let h = app.clone();
     let mut opts = recordem_desktop::Options::new(engine_path());
     // A permission prompt waits for the person.
-    opts.timeout = std::time::Duration::from_secs(150);
-    // Events on a thread of their own, in order: what they change in the window waits for the main thread, which may be
+    opts.timeout = Duration::from_secs(150);
+    // Events on a thread of their own, in order: what they change in the windows waits for the main thread, which may be
     // waiting for an answer of the engine, and the answers come on the thread that calls this.
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || rx.into_iter().for_each(|e| on_event(&h, e)));
@@ -1274,7 +1579,6 @@ fn start_engine(app: &AppHandle) -> Result<(), String> {
     let ready = client.init(&settings(&config::load())).map_err(|e| e.to_string())?;
     let st = app.state::<Shared>();
     st.models_ready.store(ready.models_ready, Ordering::Relaxed);
-    st.inner.lock().unwrap().pending = ready.pending.len();
     let _ = st.engine.set(client);
     Ok(())
 }
@@ -1292,106 +1596,38 @@ pub fn run() {
         .manage(Shared::default())
         .setup(|app| {
             let handle = app.handle().clone();
-            // Lives in the menu bar only (no Dock icon): click opens the window, right-click shows the menu.
-            #[cfg(target_os = "macos")]
+            handle.state::<Shared>().clock();
+            // Lives in the menu bar only (no Dock icon).
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
-            TrayIconBuilder::with_id("main")
-                .icon(Image::from_bytes(TRAY)?)
-                .icon_as_template(true)
-                .tooltip(config::APP)
-                .show_menu_on_left_click(false)
-                .on_tray_icon_event(|tray, ev| {
-                    if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. } = ev {
-                        let app = tray.app_handle();
-                        match app.get_webview_window("main") {
-                            // Hide only a window you're looking at: one behind the call comes to the front.
-                            Some(w) if w.is_visible().unwrap_or(false) && w.is_focused().unwrap_or(false) => { let _ = w.hide(); }
-                            _ => show(app),
-                        }
-                    }
-                })
-                .on_menu_event(|app, ev| match ev.id.as_ref() {
-                    "open" => show(app),
-                    "record" => {
-                        show(app);
-                        tauri::async_runtime::spawn(detected(app.clone(), None, false));
-                    }
-                    "portal" => {
-                        if let Err(e) = open_portal(app.clone()) {
-                            notify(app, "Recordem", &e);
-                        }
-                    }
-                    "settings" => {
-                        show(app);
-                        let _ = app.emit("settings", ());
-                    }
-                    "live" => {
-                        let app = app.clone();
-                        tauri::async_runtime::spawn(async move {
-                            if let Err(e) = open_live(app.clone()).await {
-                                notify(&app, "Recordem", &e);
-                            }
-                        });
-                    }
-                    "update" => {
-                        let app = app.clone();
-                        tauri::async_runtime::spawn(async move {
-                            let result = match update::available() {
-                                Some(_) => update::install(app.clone()).await,
-                                None => update::check(&app).await.map(|v| {
-                                    if v.is_none() {
-                                        notify(&app, "Recordem", &format!("{} is the newest version.", app.package_info().version));
-                                    }
-                                }),
-                            };
-                            if let Err(e) = result {
-                                notify(&app, "Recordem", &e.to_string());
-                            }
-                        });
-                    }
-                    "mute" => toggle_mute(app.clone()),
-                    "pause" => {
-                        if let Err(e) = toggle_pause(app.clone()) {
-                            notify(app, "Recordem", &e);
-                        }
-                    }
-                    "stop" => stop(app.clone()),
-                    "quit" => {
-                        // Never drop a recording on the floor: stop it and let it finish before quitting.
-                        let recording = app.state::<Shared>().inner.lock().unwrap().recording.is_some();
-                        if recording {
-                            stop(app.clone());
-                            show(app);
-                        } else {
-                            app.exit(0);
-                        }
-                    }
-                    _ => {}
-                })
-                .build(app)?;
+            config::first_run(best_model);
+            let cfg = config::load();
+            i18n::pick(&cfg.ui_language);
+            tray::build(&handle)?;
 
             // The engine: calls, recording, transcription, sending. Without it there is nothing to do but say so.
             if let Err(e) = start_engine(&handle) {
-                set_phase(&handle, Phase::Failed { message: format!("the recording engine didn't start: {e}") });
-                show(&handle);
+                eprintln!("the recording engine didn't start: {e}");
+                tell(&handle, Card::Engine);
             }
+            dictation::begin(&handle);
 
             // Login item follows the setting (on by default), also on the very first run.
-            let cfg = config::load();
             if app.autolaunch().is_enabled().unwrap_or(false) != cfg.launch_at_login {
                 apply_autostart(&handle, cfg.launch_at_login);
             }
-            refresh_tray(&handle);
+            changed(&handle);
             let h = handle.clone();
             tauri::async_runtime::spawn(async move {
                 loop {
-                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
-                    show_clock(&h);
+                    tokio::time::sleep(Duration::from_secs(1)).await;
+                    every_second(&h);
                 }
             });
-            let pending = handle.state::<Shared>().inner.lock().unwrap().pending;
-            if !matches!(resting(&handle, &cfg), Phase::Idle) || pending > 0 {
-                show(&handle);
+            if !ready(&handle) {
+                windows::show_main(&handle);
+            }
+            if cfg.signed_in() {
+                get_models(&handle);
             }
             // A recordem:// link, whether it launched the app or arrived while it runs.
             let h = handle.clone();
@@ -1411,21 +1647,69 @@ pub fn run() {
                     if !c.refresh_token.is_empty() {
                         let _ = oauth::bearer(&c).await;
                     }
-                    tokio::time::sleep(std::time::Duration::from_secs(6 * 3600)).await;
+                    tokio::time::sleep(Duration::from_secs(6 * 3600)).await;
                 }
             });
             update::spawn(handle.clone());
+            refresh_recent(&handle, Duration::ZERO);
             tauri::async_runtime::spawn(resume(handle));
             Ok(())
         })
-        .on_window_event(|w, e| {
-            // Closing the main window hides it; the app keeps listening from the menu bar. The live window closes.
-            if let (WindowEvent::CloseRequested { api, .. }, "main") = (e, w.label()) {
+        .on_window_event(|w, e| match (e, w.label()) {
+            // Closing the window hides it; the app goes on in the menu bar.
+            (WindowEvent::CloseRequested { api, .. }, "main") => {
                 api.prevent_close();
                 let _ = w.hide();
             }
+            (WindowEvent::Focused(false), "panel") => windows::hide_panel(w.app_handle()),
+            (WindowEvent::ThemeChanged(_), _) => changed(w.app_handle()),
+            _ => {}
         })
-        .invoke_handler(tauri::generate_handler![status, flavor, app_icon, get_config, save_config, login, logout, download_models, models, download_model, cancel_model_download, delete_model, use_model, lookup, start, stop, toggle_mute, toggle_pause, dismiss, show_main, open, open_portal, open_live, version, install_update, later, request_permission, open_permission, permission_list, finish_onboarding])
-        .run(tauri::generate_context!())
-        .expect("error while running the recorder");
+        .invoke_handler(tauri::generate_handler![
+            state, looked, app_icon, get_config, set_config, login, logout, install_update, models, download_model, cancel_model_download, delete_model, use_model, download_models, request_permission, open_permission, finish_onboarding,
+            record, record_now, toggle_mute, toggle_pause, stop, retry, dismiss, show, close_panel, open_portal, open, open_live, dictation_history, dictation_clear, copy_text, choose_shortcut, quit_app, windows::fit
+        ])
+        .build(tauri::generate_context!())
+        .expect("error while running the recorder")
+        .run(|app, e| {
+            // Opened again while it runs (Launchpad, Spotlight): they want to see it.
+            if let tauri::RunEvent::Reopen { .. } = e {
+                windows::show_main(app);
+            }
+        });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn known(title: &str, meeting: Option<&str>, at: &str) -> Known {
+        Known { title: Some(title.into()), meeting_id: meeting.map(String::from), started_at: at.into(), ..Default::default() }
+    }
+
+    fn meeting(id: &str, at: &str) -> api::Meeting {
+        api::Meeting { id: id.into(), title: Some(id.into()), starts_at: at.into(), live: false }
+    }
+
+    #[test]
+    fn recent_calls_have_each_call_once_with_what_is_happening_to_it() {
+        let mut i = Inner { recent: vec![meeting("sent", "2026-12-19T13:00:00Z"), meeting("old", "2026-12-18T09:00:00Z"), meeting("now", "2026-12-19T15:00:00Z")], ..Default::default() };
+        i.known.insert("r1".into(), known("Launch review", Some("sent"), "2026-12-19T13:00:00Z"));
+        i.known.insert("r2".into(), known("Offline call", None, "2026-12-19T14:00:00Z"));
+        i.known.insert("r3".into(), known("Going on", Some("now"), "2026-12-19T15:00:00Z"));
+        i.jobs.status("r1", UploadStatus::Done, 0);
+        i.jobs.unsent("r2", 0);
+        i.recording = Some(Recorded { id: "r3".into(), window_id: "w".into(), started_at: String::new(), live: true, speaking: vec![], register_at: None });
+        let got: Vec<_> = rows(&i).into_iter().map(|r| (r.title.unwrap(), r.state)).collect();
+        assert_eq!(got, [("Offline call".into(), Some("waiting")), ("sent".into(), Some("soon")), ("old".to_string(), None)]);
+    }
+
+    #[test]
+    fn a_meeting_is_picked_alone_only_when_it_is_clear() {
+        let m = |id: &str, by: &str| Match { meeting_id: id.into(), title: None, starts_at: String::new(), matched_by: by.into() };
+        assert!(sure(&[]).is_none());
+        assert_eq!(sure(&[m("a", "time")]).unwrap().meeting_id, "a");
+        assert_eq!(sure(&[m("a", "link"), m("b", "time")]).unwrap().meeting_id, "a");
+        assert!(sure(&[m("a", "time"), m("b", "time")]).is_none());
+    }
 }

@@ -167,6 +167,37 @@ pub struct StartRecording {
     pub metadata: Value,
 }
 
+/// `startDictation`: what the person says until `stopDictation` comes back as text, for the host to put where it likes.
+/// It stays on this computer. While a call is being recorded, the recording has silence in its place.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartDictation {
+    /// The host's number for it, in every event about it.
+    pub id: u64,
+    /// Names and terms to expect, one per line.
+    #[serde(default)]
+    pub vocabulary: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DictationState {
+    /// The microphone is open; comes again about ten times a second with its `level`.
+    Listening,
+    /// `text` is ready; empty when nothing was said.
+    Done,
+    Failed,
+}
+
+/// Which side of a call came out silent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Silent {
+    Both,
+    Microphone,
+    SystemAudio,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum Permission {
@@ -220,13 +251,19 @@ pub enum Event {
     MeetingClosed { window: Window },
     #[serde(rename_all = "camelCase")]
     RecordingStarted { window: Window, recording_id: String },
-    /// `warning`: a channel stayed silent (usually a missing permission). `error`: the capture failed.
+    /// The audio is closed: another recording may start, while this one's last live lines still come. `recording-ended`
+    /// follows, then its `upload-status`.
+    #[serde(rename_all = "camelCase")]
+    CaptureEnded { window: Window, recording_id: String },
+    /// `warning`: a channel stayed silent (usually a missing permission), `silent` which. `error`: the capture failed.
     #[serde(rename_all = "camelCase")]
     RecordingEnded {
         window: Window,
         recording_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         warning: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        silent: Option<Silent>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
@@ -244,6 +281,25 @@ pub enum Event {
     /// `speaker.on` (who the call app shows speaking).
     #[serde(rename_all = "camelCase")]
     RealtimeEvent { window: Window, recording_id: String, event: String, data: Value },
+    /// How a dictation goes (`startDictation`). A cancelled one ends without a word.
+    #[serde(rename_all = "camelCase")]
+    Dictation {
+        id: u64,
+        state: DictationState,
+        /// How loud, 0 to 1, while listening.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        level: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        /// The language recognized, when the model tells.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        language: Option<String>,
+        /// From `stopDictation` to the text, in ms.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        took_ms: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
     PermissionStatus { permission: Permission, status: PermissionStatus },
     /// The recording's mic is silence (`setMuted`, or the call's own mute button).
     MuteStatus { window: Window, muted: bool },

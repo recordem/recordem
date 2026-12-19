@@ -83,6 +83,39 @@ pub async fn create(c: &Config, r: &NewRecording<'_>) -> anyhow::Result<Recordin
     Ok(check(res).await?.json().await?)
 }
 
+#[derive(Debug, Clone, Deserialize)]
+pub struct Meeting {
+    pub id: String,
+    pub title: Option<String>,
+    pub starts_at: String,
+    pub live: bool,
+}
+
+/// The last meetings, newest first; what the calendar has for later isn't one of them.
+pub async fn recent(c: &Config, limit: u8) -> anyhow::Result<Vec<Meeting>> {
+    #[derive(Deserialize)]
+    struct Page {
+        items: Vec<Meeting>,
+    }
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let r = client().get(url(c, "/meetings")).query(&[("limit", limit.to_string()), ("to", now)]).bearer_auth(crate::oauth::bearer(c).await?).send().await?;
+    Ok(check(r).await?.json::<Page>().await?.items)
+}
+
+pub async fn meeting(c: &Config, id: &str) -> anyhow::Result<Meeting> {
+    let r = client().get(url(c, &format!("/meetings/{id}"))).bearer_auth(crate::oauth::bearer(c).await?).send().await?;
+    Ok(check(r).await?.json().await?)
+}
+
+/// Whether a recording's notes are written.
+pub async fn notes_ready(c: &Config, recording_id: &str) -> anyhow::Result<bool> {
+    let r = client().get(url(c, &format!("/recordings/{recording_id}/notes"))).bearer_auth(crate::oauth::bearer(c).await?).send().await?;
+    if r.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(false);
+    }
+    check(r).await.map(|_| true)
+}
+
 /// Names a meeting.
 pub async fn rename(c: &Config, meeting_id: &str, title: &str) -> anyhow::Result<()> {
     let body = serde_json::json!({ "title": title });

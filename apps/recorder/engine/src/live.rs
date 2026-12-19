@@ -53,6 +53,7 @@ impl Channel {
                 continue;
             }
             let audio = &self.buf[a..b];
+            crate::dictation::give_way(true);
             let lang = self.engine.language(audio, langs, self.lang.as_deref())?;
             out.extend(crate::transcribe::turn(self.engine.as_mut(), audio, self.at + a, &lang, vocabulary, self.name, self.speaker.as_deref())?);
             self.lang = Some(lang);

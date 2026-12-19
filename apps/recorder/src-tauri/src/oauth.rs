@@ -73,13 +73,14 @@ pub async fn begin() -> anyhow::Result<String> {
     Ok(u.to_string())
 }
 
-fn store(c: &mut Config, t: TokenResponse) -> anyhow::Result<()> {
-    c.access_token = t.access_token;
-    if let Some(r) = t.refresh_token {
-        c.refresh_token = r;
-    }
-    c.token_expires_at = chrono::Utc::now().timestamp() + t.expires_in.unwrap_or(3600);
-    config::save(c)
+fn store(t: TokenResponse) -> anyhow::Result<Config> {
+    config::update(|c| {
+        c.access_token = t.access_token;
+        if let Some(r) = t.refresh_token {
+            c.refresh_token = r;
+        }
+        c.token_expires_at = chrono::Utc::now().timestamp() + t.expires_in.unwrap_or(3600);
+    })
 }
 
 /// The browser came back to recordem://oauth?code=…&state=…: trade the code for tokens.
@@ -91,7 +92,7 @@ pub async fn finish(url: &tauri::Url) -> anyhow::Result<()> {
     let (state, verifier) = PENDING.lock().unwrap().take().ok_or_else(|| anyhow::anyhow!("no sign-in in progress"))?;
     anyhow::ensure!(q.get("state") == Some(&state), "a sign-in answer that isn't this app's");
     let code = q.get("code").ok_or_else(|| anyhow::anyhow!("sign-in returned no code"))?;
-    let mut c = config::load();
+    let c = config::load();
     let m = metadata(&c).await?;
     let res = resource(&c);
     let t: TokenResponse = http()
@@ -109,7 +110,7 @@ pub async fn finish(url: &tauri::Url) -> anyhow::Result<()> {
         .error_for_status()?
         .json()
         .await?;
-    store(&mut c, t)
+    store(t).map(drop)
 }
 
 /// Name and email of who signed in, from the identity provider's userinfo (for the window).
@@ -131,7 +132,7 @@ pub async fn who(c: &Config) -> anyhow::Result<String> {
 /// The Bearer for API calls: the access token, refreshed when it's about to expire.
 pub async fn bearer(_c: &Config) -> anyhow::Result<String> {
     let _guard = REFRESH.lock().await;
-    let mut c = config::load(); // another call may have refreshed while we waited
+    let c = config::load(); // another call may have refreshed while we waited
     anyhow::ensure!(!c.refresh_token.is_empty(), "sign in first");
     if c.token_expires_at - 120 > chrono::Utc::now().timestamp() {
         return Ok(c.access_token);
@@ -145,18 +146,20 @@ pub async fn bearer(_c: &Config) -> anyhow::Result<String> {
         .await?;
     if r.status() == reqwest::StatusCode::BAD_REQUEST || r.status() == reqwest::StatusCode::UNAUTHORIZED {
         // Refresh token expired or revoked: sign in again.
-        sign_out(&mut c)?;
+        sign_out()?;
         anyhow::bail!("the session expired: sign in again");
     }
     let t: TokenResponse = r.error_for_status()?.json().await?;
-    store(&mut c, t)?;
-    Ok(c.access_token)
+    Ok(store(t)?.access_token)
 }
 
-pub fn sign_out(c: &mut Config) -> anyhow::Result<()> {
+pub fn sign_out() -> anyhow::Result<()> {
+    config::update(forget).map(drop)
+}
+
+pub fn forget(c: &mut Config) {
     c.access_token.clear();
     c.refresh_token.clear();
     c.token_expires_at = 0;
     c.account.clear();
-    config::save(c)
 }

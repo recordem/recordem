@@ -35,6 +35,16 @@ struct Model {
 }
 
 #[derive(Deserialize)]
+struct DictationModel {
+    model: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct DictationId {
+    id: u64,
+}
+
+#[derive(Deserialize)]
 struct Perm {
     permission: recordem_desktop::Permission,
 }
@@ -93,6 +103,16 @@ async fn handle(engine: &Engine, cmd: &str, p: Value) -> anyhow::Result<Value> {
             Value::Null
         }
         "deleteModel" => engine.delete_model(&params::<Model>(p)?.model).map(|_| Value::Null)?,
+        "prepareDictation" => engine.prepare_dictation(params::<DictationModel>(p)?.model).map(|_| Value::Null)?,
+        "startDictation" => engine.start_dictation(&params::<recordem_desktop::StartDictation>(p)?).map(|_| Value::Null)?,
+        "stopDictation" => {
+            engine.stop_dictation(params::<DictationId>(p)?.id);
+            Value::Null
+        }
+        "cancelDictation" => {
+            engine.cancel_dictation(params::<DictationId>(p)?.id);
+            Value::Null
+        }
         "pending" => serde_json::to_value(engine.pending())?,
         // Answered right away; the engine exits once the recording going on is processed (quit).
         "shutdown" => Value::Null,

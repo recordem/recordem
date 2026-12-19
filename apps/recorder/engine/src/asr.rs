@@ -174,7 +174,7 @@ fn prompt(vocabulary: &str) -> String {
 /// The helper process (apps/recorder/parakeet): the models load once (~480 MB, on the Neural Engine) and every engine
 /// of the same model shares it, turn by turn.
 struct Helper {
-    _child: Child,
+    child: Child,
     stdin: ChildStdin,
     stdout: BufReader<ChildStdout>,
 }
@@ -222,7 +222,7 @@ impl Helper {
         stdout.read_line(&mut line)?;
         let ready: serde_json::Value = serde_json::from_str(&line).map_err(|_| anyhow::anyhow!("parakeet helper: {line}"))?;
         anyhow::ensure!(ready["ready"] == true, "parakeet helper: {}", ready["error"]);
-        Ok(Helper { _child: child, stdin, stdout })
+        Ok(Helper { child, stdin, stdout })
     }
 
     fn turn(&mut self, audio: &[f32], lang: &str) -> anyhow::Result<Vec<Word>> {
@@ -333,7 +333,15 @@ impl Engine for Parakeet {
     }
 
     fn transcribe(&mut self, audio: &[f32], lang: &str, _vocabulary: &str) -> anyhow::Result<Vec<Piece>> {
-        let words = self.helper.lock().unwrap().turn(audio, lang)?;
+        let mut helper = self.helper.lock().unwrap();
+        let words = match helper.turn(audio, lang) {
+            // It died (macOS takes back memory, a crash): a new one, for this turn and everyone after it.
+            Err(_) if !matches!(helper.child.try_wait(), Ok(None)) => {
+                *helper = Helper::start(&self.model)?;
+                helper.turn(audio, lang)?
+            }
+            r => r?,
+        };
         Ok(sentences(&words))
     }
 }
