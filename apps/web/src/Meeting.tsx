@@ -5,7 +5,7 @@ import { Icon, Timeline, voices, type Track } from "@recordem/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
 import { subject } from "./auth";
-import { callApp, clock, duration, meetingName, speakerName, voiceOf } from "./format";
+import { callApp, clock, duration, isVoice, meetingName, speakerName, voiceOf } from "./format";
 import { Frame, Loading } from "./Frame";
 import { useT } from "./i18n";
 import { NotesView, notesText, type Owner } from "./NotesView";
@@ -304,7 +304,7 @@ function RecordingView({ rec, title, onChange, onNotes, details, onCloseDetails 
   // Listed by the call app and without a line, once every voice has a name: until then, one of those may be theirs.
   const known = segs.length > 0 && segs.every((s) => (s.channel === "mic" ? me : names.some((n) => n.label === s.speaker)));
   const silent = known ? rec.attendees.filter((a) => a !== me && !names.some((n) => n.name === a)) : [];
-  const owner: Owner = (o) => (/^(mic|system(:|$))/.test(o) ? speakerName(say, o === "mic" ? { channel: "mic" } : { channel: "system", speaker: o }, segs, names) : o);
+  const owner: Owner = (o) => (isVoice(o) ? speakerName(say, o === "mic" ? { channel: "mic" } : { channel: "system", speaker: o }, segs, names) : o);
 
   const copied = notes && !live ? notesText(say, title, notes, owner) : null;
   useEffect(() => { onNotes(copied); return () => onNotes(null); }, [copied, onNotes]);

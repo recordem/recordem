@@ -60,7 +60,7 @@ test("deletes a meeting", async ({ page, user }) => {
 test("a call going on is followed live, and can be stopped", async ({ page, user }) => {
   const { recording_id } = await user.recorded({ ...CALL, live: true });
   await page.getByRole("link", { name: "Weekly sync" }).click();
-  await expect(page.locator(".live-bar").getByText("Recording")).toBeVisible();
+  await expect(page.locator(".live-bar .badge")).toHaveText("Recording"); await expect(page.locator(".live-bar")).toBeVisible();
   await page.evaluate(async (id) => {
     const token = JSON.parse(localStorage.getItem("recordem.tokens")!).access;
     await fetch(`http://localhost:39411/v1/recordings/${id}/live`, { method: "POST", headers: { authorization: `Bearer ${token}`, "content-type": "application/json" },

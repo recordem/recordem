@@ -28,7 +28,7 @@ body { margin: 0; min-height: 100vh; background: var(--bg); overflow-wrap: anywh
 .rc .found a:hover { background: var(--surface-2); }
 .rc .hit-title { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0 var(--space-3); }
 .rc .hit { display: grid; }
-.rc .hit > .sm:empty { display: none; }
+.rc .hit > .sm { white-space: pre-wrap; } .rc .hit > .sm:empty { display: none; }
 .rc .more { margin-top: var(--space-4); }
 
 /* A meeting */
@@ -82,6 +82,7 @@ body { margin: 0; min-height: 100vh; background: var(--bg); overflow-wrap: anywh
 .rc .dialog dt { color: var(--text-2); }
 .rc .dialog dd { margin: 0; }
 .rc .copy { display: flex; align-items: center; gap: var(--space-2); }
+.rc .copy .btn { flex: none; }
 .rc .copy code { flex: 1 1 0; padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--surface-2); font: 13px/20px var(--font-mono); }
 @media (max-width: 520px) { .rc .dialog fieldset, .rc .dialog dl div { grid-template-columns: 1fr; } .rc .dialog dl div { gap: 0; } .rc .copy { flex-wrap: wrap; } .rc .copy > :first-child { flex-basis: 100%; } }
 

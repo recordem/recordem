@@ -2,7 +2,7 @@
 import type { components } from "@recordem/sdk";
 import { Icon, Logo, Timeline, voices, type Track } from "@recordem/ui";
 import { useEffect, useMemo, useState } from "react";
-import { clock, duration, speakerName } from "./format";
+import { clock, duration, isVoice, speakerName } from "./format";
 import { Loading } from "./Frame";
 import { useT } from "./i18n";
 import { NotesView } from "./NotesView";
@@ -38,6 +38,8 @@ export function SharedPage({ token }: { token: string }) {
     }));
   }, [m, t]);
   const of = (key: string) => tracks.find((x) => x.key === key);
+  // A voice without a name, in notes shared without the transcript: its number is all there is to say.
+  const owner = (o: string) => (!isVoice(o) ? o : of(o)?.name ?? t("speaker_n", { n: o.split(":")[1] ?? "1" }));
 
   const cta = (
     <aside className="shared-cta">
@@ -58,7 +60,7 @@ export function SharedPage({ token }: { token: string }) {
               <h1>{m.title || t("shared_notes")}</h1>
               <p>{[tr.day(m.starts_at), duration(m.starts_at, m.ends_at)].filter(Boolean).join(", ")}</p>
             </div></div>
-            <NotesView t={t} notes={m.notes} owner={(o) => of(o)?.name ?? (o === "mic" ? t("them") : speakerName(t, { channel: "system", speaker: o }, [{ channel: "system", speaker: o }, { channel: "system", speaker: "other" }]))} />
+            <NotesView t={t} notes={m.notes} owner={owner} />
             {m.transcript && (
               <>
                 <Timeline t={t} tracks={tracks} total={Math.max(1, ...m.transcript.lines.map((l) => l.end_ms))} picked={person} onPick={(k) => setPerson((p) => (p === k ? null : k))} />

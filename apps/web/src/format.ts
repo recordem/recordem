@@ -29,6 +29,9 @@ export function speakerName(t: Translator["t"], s: Pick<Segment, "channel" | "sp
   return voices.size <= 1 ? t("them") : t("speaker_n", { n: (s.speaker ?? "").split(":")[1] ?? "?" });
 }
 
+/** Who took an action item: kept by name, or as a voice nobody had named ("system:1"). */
+export const isVoice = (owner: string) => /^(mic|system(:|$))/.test(owner);
+
 const first = (name: string) => name.trim().split(/\s+/)[0] ?? name;
 /** "Ana, Bruno, Carla", first names when nobody shares one, at most `max`. */
 export function peopleLine(tr: Translator, people: string[], max = 4) {

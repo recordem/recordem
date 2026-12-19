@@ -197,7 +197,7 @@ function Results({ q }: { q: string }) {
               <a className="hit-title" {...link(to(hits[0]!))}><b>{m.title || t("untitled")}</b><span className="t2 sm">{tr.when(m.starts_at)}</span></a>
               {hits.filter((h) => h.field !== "title").slice(0, 4).map((h, i) => (
                 <a key={i} className="hit" {...link(to(h))}>
-                  <span className="t2 sm">{h.segment ? `${clock(h.segment.start_ms)} ${h.segment.speaker === "mic" ? t("you") : h.segment.speaker_name ?? ""}` : h.field === "attendees" ? "" : t("search_in_notes")}</span>
+                  <span className="t2 sm">{h.segment ? `${clock(h.segment.start_ms)}  ${h.segment.speaker === "mic" ? t("you") : h.segment.speaker_name ?? ""}` : h.field === "attendees" ? "" : t("search_in_notes")}</span>
                   <span>{h.field === "attendees" ? t("search_in_people", { q: found.q }) : <Marked text={h.segment?.text ?? h.notes?.text ?? ""} q={found.q} />}</span>
                 </a>
               ))}

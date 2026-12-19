@@ -17,7 +17,8 @@ test("a link shows only the notes, the transcript when asked for, and nothing on
   await expect(guest.getByRole("heading", { name: "Weekly sync" })).toBeVisible();
   await expect(guest.getByText("Summary of Weekly sync")).toBeVisible();
   await expect(guest.getByRole("heading", { name: "Combinados" })).toBeVisible();   // in the guest's language
-  await expect(guest.getByText("Let's start with the release.")).toHaveCount(0);
+  await expect(guest.locator(".notes li").filter({ hasText: "publish it on Friday" })).toContainText("Ana Souza");
+  await expect(guest.locator(".transcript, .timeline")).toHaveCount(0);
   expect(await guest.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(390);
   expect(asked.filter((u) => /\/tracks\/|\/v1\/(meetings|recordings)/.test(u))).toEqual([]);
 
@@ -25,7 +26,7 @@ test("a link shows only the notes, the transcript when asked for, and nothing on
   await page.getByRole("checkbox", { name: "Include the transcript" }).click();
   expect((await saved).ok()).toBe(true);
   await guest.reload();
-  await expect(guest.getByText("Let's start with the release.")).toBeVisible();
+  await expect(guest.locator(".transcript")).toContainText("Let's start with the release.");
   await expect(guest.locator(".timeline")).toContainText("Ana Souza");
 
   await page.getByRole("button", { name: "Stop sharing" }).click();
