@@ -163,9 +163,10 @@ impl Client {
     }
 
     /// Gives recordings without an owner to `owner`, who has to be the one signed in (`Settings::owner`). They then wait
-    /// for a token of theirs.
-    pub fn claim_recordings(&self, recording_ids: &[String], owner: &str) -> Result<(), Error> {
-        self.call("claimRecordings", json!({ "recordingIds": recording_ids, "owner": owner })).map(drop)
+    /// for a token of theirs. `metadata`, when given, takes the place of what the recordings had: what linked them to
+    /// someone else's things.
+    pub fn claim_recordings(&self, recording_ids: &[String], owner: &str, metadata: Option<&Value>) -> Result<(), Error> {
+        self.call("claimRecordings", json!({ "recordingIds": recording_ids, "owner": owner, "metadata": metadata })).map(drop)
     }
 
     /// A window to record with no call (in person): returns its id.

@@ -172,6 +172,10 @@ pub struct StartRecording {
     /// Its token comes later with `setUploadToken`; until then nothing is sent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recording_id: Option<String>,
+    /// Who the host started it for (`Settings::owner`, "" = nobody): refused when someone else signed in on the way here.
+    /// None: whoever is signed in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
     /// Kept with the recording and given back in `pending`.
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub metadata: Value,

@@ -132,6 +132,11 @@ impl Recordings {
         self.jobs.all().filter(|(id, s)| !matches!(s, Stage::Sent { .. }) && self.all.get(*id).is_some_and(|k| k.owner.is_none())).map(|(id, _)| id.into()).collect()
     }
 
+    /// What stays with a recording someone claims: its name, and no link to the meeting it had.
+    pub fn unlinked(&self, id: &str) -> serde_json::Value {
+        serde_json::json!({ "title": self.all.get(id).and_then(|k| k.title.clone()) })
+    }
+
     /// They are `owner`'s, who said so. The meeting they were linked to may be someone's they can't see: it stays only
     /// for whom it surely was (`same_person`).
     pub fn claim(&mut self, ids: &[String], owner: &str, same_person: bool, now: u64) {
@@ -192,6 +197,7 @@ mod tests {
         r.follow(Some("bia".into()));
         assert_eq!(r.nobodys(), ["old"]);
         assert!(r.title("old").is_none() && r.due(9000).is_empty(), "not shown nor sent by itself");
+        assert_eq!(r.unlinked("old"), serde_json::json!({ "title": "An old one" }), "what is written down with the claim");
         let ids = vec!["old".to_string(), "waiting".into()];
         r.claim(&ids, "bia", false, 9000);
         assert!(r.nobodys().is_empty());

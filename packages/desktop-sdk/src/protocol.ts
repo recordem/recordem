@@ -89,6 +89,8 @@ export type StartRecording = {
   /** Instead of a token, to start before your backend answers: the id the recording will be created with. Its token
    * comes later with `setUploadToken`; until then nothing is sent. */
   recordingId?: string;
+  /** Who you started it for (`owner` of the settings): refused when that is no longer who is signed in. */
+  owner?: string;
   /** Kept with the recording and given back in `pending`. */
   metadata?: unknown;
 };

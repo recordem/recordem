@@ -412,8 +412,13 @@ impl Engine {
         anyhow::ensure!(rec.is_none(), "already recording");
         let dir = config::recordings_dir().join(&id);
         anyhow::ensure!(!dir.join("meta.json").exists(), "recording {id} was already made on this computer");
-        std::fs::create_dir_all(&dir)?;
         let cfg = config::load();
+        // Read once: the same for this check and for what is written down.
+        let owner = cfg.owner.clone().filter(|o| !o.is_empty());
+        if let Some(meant) = &p.owner {
+            anyhow::ensure!(owner.as_deref().unwrap_or_default() == meant, "someone else signed in: not recorded in their name");
+        }
+        std::fs::create_dir_all(&dir)?;
         let meta = Meta {
             id: id.clone(),
             meeting_id: None,
@@ -425,7 +430,7 @@ impl Engine {
             window_id: Some(window.id.clone()),
             upload_token: p.upload_token.clone(),
             token_server: p.upload_token.is_some().then(|| cfg.api_url.clone()),
-            owner: cfg.owner.clone().filter(|o| !o.is_empty()),
+            owner,
             metadata: p.metadata.clone(),
         };
         // What was noticed reading the last call's window isn't this one's to send.
@@ -645,8 +650,10 @@ impl Engine {
         Ok(())
     }
 
-    /// Recordings without an owner become `owner`'s, who is the one signed in. A token they had was someone's: gone.
-    pub fn claim_recordings(&self, ids: &[String], owner: &str) -> anyhow::Result<()> {
+    /// Recordings without an owner become `owner`'s, who is the one signed in. A token they had was someone's: gone, and
+    /// so is what the host had linked them to, when it gives other `metadata`. In one write, or a restart in between
+    /// would find them half claimed.
+    pub fn claim_recordings(&self, ids: &[String], owner: &str, metadata: Option<&serde_json::Value>) -> anyhow::Result<()> {
         anyhow::ensure!(!owner.is_empty() && config::load().owner.as_deref() == Some(owner), "only whoever is signed in can claim recordings");
         for id in ids {
             let id_ok = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
@@ -655,6 +662,9 @@ impl Engine {
                 anyhow::ensure!(m.owner.as_deref().is_none_or(|o| o == owner), "recording {id} is someone else's");
                 if m.owner.is_none() {
                     (m.owner, m.upload_token, m.token_server) = (Some(owner.into()), None, None);
+                    if let Some(new) = metadata {
+                        (m.metadata, m.meeting_id, m.title) = (new.clone(), None, None);
+                    }
                 }
                 Ok(())
             })?;
@@ -1108,6 +1118,22 @@ mod tests {
         let _ = std::fs::remove_dir_all(dir);
     }
 
+    /// Between the click and the engine someone else signed in: no recording is made in their name, nor left half made.
+    #[tokio::test]
+    async fn a_recording_starts_only_for_whom_it_was_meant() {
+        let _turn = SETTINGS.lock().await;
+        let dir = std::env::temp_dir().join(format!("recordem-start-{}", uuid::Uuid::new_v4()));
+        let e = Engine::new(|_| {});
+        for (now, meant) in [("bia", "ana"), ("", "ana"), ("bia", "")] {
+            config::apply(&Settings { data_dir: Some(dir.to_string_lossy().into()), owner: Some(now.into()), ..Default::default() });
+            let start = StartRecording { window_id: e.prepare_desktop_audio_recording(), recording_id: Some("r".into()), owner: Some(meant.into()), ..Default::default() };
+            let refused = e.start_recording(&start).unwrap_err().to_string();
+            assert!(refused.contains("someone else signed in"), "{now:?} for {meant:?}: {refused}");
+            assert!(e.0.rec.lock().unwrap().is_none() && !config::recordings_dir().join("r").exists());
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
     #[tokio::test]
     async fn only_whoever_is_signed_in_claims_and_only_what_is_nobodys() {
         let _turn = SETTINGS.lock().await;
@@ -1116,15 +1142,18 @@ mod tests {
         for (id, owner) in [("old", None), ("hers", Some("ana"))] {
             let d = config::recordings_dir().join(id);
             std::fs::create_dir_all(&d).unwrap();
-            write_json(&d.join("meta.json"), &Meta { owner: owner.map(String::from), upload_token: Some("x.e30.x".into()), ended_at: Some(now()), ..meta(id) }).unwrap();
+            write_json(&d.join("meta.json"), &Meta { owner: owner.map(String::from), upload_token: Some("x.e30.x".into()), ended_at: Some(now()), meeting_id: Some("hers".into()), metadata: serde_json::json!({ "meeting_id": "hers" }), ..meta(id) }).unwrap();
         }
         let e = Engine::new(|_| {});
-        assert!(e.claim_recordings(&["old".into()], "ana").is_err(), "she isn't here");
-        assert!(e.claim_recordings(&["hers".into()], "bia").is_err());
-        assert!(e.claim_recordings(&["../old".into()], "bia").is_err());
-        e.claim_recordings(&["old".into()], "bia").unwrap();
+        assert!(e.claim_recordings(&["old".into()], "ana", None).is_err(), "she isn't here");
+        assert!(e.claim_recordings(&["hers".into()], "bia", None).is_err());
+        assert!(e.claim_recordings(&["../old".into()], "bia", None).is_err());
+        e.claim_recordings(&["old".into()], "bia", Some(&serde_json::json!({ "title": "Theirs now" }))).unwrap();
         let m: Meta = read_json(&config::recordings_dir().join("old/meta.json")).unwrap();
         assert_eq!((m.owner.as_deref(), m.upload_token), (Some("bia"), None), "with a token of someone before nothing is sent");
+        // As the next run finds it.
+        let left = Engine::new(|_| {}).pending().into_iter().find(|p| p.recording_id == "old").unwrap();
+        assert_eq!(left.metadata, serde_json::json!({ "title": "Theirs now" }), "no link to the meeting it had");
         assert_eq!(read_json::<Meta>(&config::recordings_dir().join("hers/meta.json")).unwrap().owner.as_deref(), Some("ana"));
         let _ = std::fs::remove_dir_all(dir);
     }

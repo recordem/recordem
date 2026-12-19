@@ -1084,6 +1084,8 @@ async fn begin_one(app: &AppHandle, call: Call, picked: Option<Match>, person: O
         window_id: String::new(),
         upload_token: None,
         recording_id: Some(id.clone()),
+        // The engine asks again as it starts: a sign-in can change between here and there.
+        owner: Some(person.clone().unwrap_or_default()),
         metadata: serde_json::json!({ "meeting_id": meeting_id, "title": title }),
     };
     // It starts right away, before the server answers: its upload token follows (register), and offline it waits.
@@ -1137,10 +1139,22 @@ async fn known(app: &AppHandle, id: &str) -> anyhow::Result<(Known, config::Conf
     Ok((k.ok_or_else(|| anyhow::anyhow!("recorded by someone who isn't signed in: it waits for them"))?, cfg))
 }
 
+/// Whose a recording left behind is. For a while, in builds that were never released, the app kept it in `metadata`.
+fn owner_of(p: &recordem_desktop::Pending) -> Option<String> {
+    p.owner.clone().or_else(|| p.metadata.get("person")?.as_str().map(String::from))
+}
+
+/// The ones the engine should write down as `me`'s: those that are already, where it doesn't look, and the ones from
+/// before owners were kept, for who was signed in at the update (`older_are`).
+fn to_write_down(pending: &[recordem_desktop::Pending], me: &str, older_are: Option<&str>) -> Vec<String> {
+    let mine = |p: &recordem_desktop::Pending| owner_of(p).as_deref().or(older_are).is_some_and(|o| !o.is_empty() && o == me);
+    pending.iter().filter(|p| p.owner.is_none() && mine(p)).map(|p| p.recording_id.clone()).collect()
+}
+
 /// A recording an earlier run left behind, as the engine kept it.
 fn left_behind(p: &recordem_desktop::Pending) -> Known {
     let s = |k: &str| p.metadata.get(k).and_then(|v| v.as_str()).map(String::from);
-    Known { started_at: p.started_at.clone(), call: Call { window_id: None, ..Call::of(&p.window) }, meeting_id: s("meeting_id"), title: s("title"), owner: p.owner.clone() }
+    Known { started_at: p.started_at.clone(), call: Call { window_id: None, ..Call::of(&p.window) }, meeting_id: s("meeting_id"), title: s("title"), owner: owner_of(p) }
 }
 
 /// Creates the recording on the server (idempotent by id) with an upload token, and hands the token to the engine,
@@ -1298,15 +1312,16 @@ async fn claim_recordings(app: AppHandle) -> Result<(), String> {
 
 /// Writes it down with each recording (the engine refuses when that isn't who is signed in), and they go on their way.
 async fn claim(app: &AppHandle, ids: Vec<String>, person: String, same_person: bool) -> anyhow::Result<()> {
-    if !ids.is_empty() {
+    let st = app.state::<Shared>();
+    for id in ids {
         let e = engine(app).map_err(anyhow::Error::msg)?;
-        let (ids2, p) = (ids.clone(), person.clone());
-        tauri::async_runtime::spawn_blocking(move || e.claim_recordings(&ids2, &p)).await??;
-        let st = app.state::<Shared>();
+        let metadata = (!same_person).then(|| st.inner.lock().unwrap().recordings.unlinked(&id));
+        let (one, p) = (vec![id.clone()], person.clone());
+        tauri::async_runtime::spawn_blocking(move || e.claim_recordings(&one, &p, metadata.as_ref())).await??;
         let at = st.clock();
-        st.inner.lock().unwrap().recordings.claim(&ids, &person, same_person, at);
-        changed(app);
+        st.inner.lock().unwrap().recordings.claim(&[id], &person, same_person, at);
     }
+    changed(app);
     Ok(())
 }
 
@@ -1668,12 +1683,12 @@ async fn resume(app: AppHandle) {
             }
         }
     }
-    // The update found this person signed in: the older recordings are theirs. Written down once.
     let c = config::load();
-    if let Some(p) = c.person().filter(|p| c.older_are.as_ref() == Some(p)) {
-        let ids = pending.iter().filter(|p| p.owner.is_none()).map(|p| p.recording_id.clone()).collect();
-        match claim(&app, ids, p, true).await {
-            Ok(()) => drop(config::update(|c| c.older_are = Some(String::new()))),
+    if let Some(me) = c.person() {
+        match claim(&app, to_write_down(&pending, &me, c.older_are.as_deref()), me.clone(), true).await {
+            // Once: an older recording without an owner after this is nobody's.
+            Ok(()) if c.older_are.as_ref() == Some(&me) => drop(config::update(|c| c.older_are = Some(String::new()))),
+            Ok(()) => {}
             Err(e) => eprintln!("older recordings: {e}"),
         }
     }
@@ -1882,6 +1897,17 @@ mod tests {
         let p = |owner: Option<&str>| recordem_desktop::Pending { recording_id: "r".into(), window: Window::default(), started_at: String::new(), ended_at: None, owner: owner.map(String::from), needs_token: true, metadata: serde_json::json!({ "title": "T" }) };
         assert_eq!(left_behind(&p(Some("ana"))).owner.as_deref(), Some("ana"));
         assert_eq!(left_behind(&p(None)).owner, None);
+    }
+
+    #[test]
+    fn only_what_is_surely_theirs_is_written_down_as_theirs() {
+        let p = |id: &str, owner: Option<&str>, person: Option<&str>| recordem_desktop::Pending { recording_id: id.into(), window: Window::default(), started_at: String::new(), ended_at: None, owner: owner.map(String::from), needs_token: true, metadata: serde_json::json!({ "title": "T", "person": person }) };
+        let all = [p("ana", Some("ana"), None), p("ana, the old way", None, Some("ana")), p("nobody's", None, None)];
+        assert_eq!(to_write_down(&all, "ana", Some("ana")), ["ana, the old way", "nobody's"], "she was signed in at the update");
+        assert_eq!(to_write_down(&all, "ana", Some("")), ["ana, the old way"]);
+        assert_eq!(to_write_down(&all, "bia", Some("bia")), ["nobody's"], "not the one that says it is Ana's");
+        assert!(to_write_down(&all, "bia", Some("")).is_empty() && to_write_down(&all, "bia", None).is_empty());
+        assert_eq!(left_behind(&all[1]).owner.as_deref(), Some("ana"), "nor offered to anyone");
     }
 
     #[test]

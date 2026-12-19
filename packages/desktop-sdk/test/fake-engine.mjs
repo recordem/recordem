@@ -36,6 +36,11 @@ createInterface({ input: process.stdin }).on("line", (line) => {
       out({ event: "recording-ended", payload: { window: { id: params.windowId }, recordingId: "rec-1" } });
       out({ event: "upload-status", payload: { recordingId: "rec-1", status: "done", progress: 1000 } });
       return;
+    case "claimRecordings":
+      if (params.owner !== "ana") return fail("only whoever is signed in can claim recordings");
+      ok();
+      for (const recordingId of params.recordingIds) out({ event: "upload-status", payload: { recordingId, status: "waiting", error: JSON.stringify(params.metadata) } });
+      return;
     case "listDevices":
       return ok(["MacBook Pro Microphone"]);
     case "crash":

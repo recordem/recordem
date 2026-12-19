@@ -29,6 +29,8 @@ struct Token {
 struct Claim {
     recording_ids: Vec<String>,
     owner: String,
+    #[serde(default)]
+    metadata: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -86,7 +88,7 @@ async fn handle(engine: &Engine, cmd: &str, p: Value) -> anyhow::Result<Value> {
         }
         "claimRecordings" => {
             let c: Claim = params(p)?;
-            engine.claim_recordings(&c.recording_ids, &c.owner)?;
+            engine.claim_recordings(&c.recording_ids, &c.owner, c.metadata.as_ref())?;
             Value::Null
         }
         "prepareDesktopAudioRecording" => json!({ "windowId": engine.prepare_desktop_audio_recording() }),
