@@ -21,6 +21,8 @@
     <meta name="theme-color" content="#fbfbfa" media="(prefers-color-scheme: light)" />
     <meta name="theme-color" content="#121213" media="(prefers-color-scheme: dark)" />
     <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+    <!-- Set by the portal. Here, before the first paint, so the button doesn't change under the reader. -->
+    <script>if (/(^|; )recordem_signed_in=1/.test(document.cookie)) document.documentElement.classList.add("signed-in");</script>
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",

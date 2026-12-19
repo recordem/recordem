@@ -16,7 +16,15 @@ function load(): Tokens | null {
 }
 function save(t: Tokens | null) {
   try { t ? localStorage.setItem(KEY, JSON.stringify(t)) : localStorage.removeItem(KEY); } catch { /* storage is off */ }
+  tellSite(!!t);
 }
+/** Lets the landing page, on the parent domain, offer "Open app" instead of "Sign in". Says only that: never who, never a token. */
+function tellSite(on: boolean) {
+  if (!__SITE_DOMAIN__) return;
+  const secure = location.protocol === "https:" ? "; Secure" : "";
+  document.cookie = `recordem_signed_in=1; Domain=${__SITE_DOMAIN__}; Path=/; Max-Age=${on ? 30 * 86400 : 0}; SameSite=Lax${secure}`;
+}
+tellSite(!!load());   // on every visit: signed in before this existed, or the cookie is about to expire
 
 export const signedIn = () => !!load();
 

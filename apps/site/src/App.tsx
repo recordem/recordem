@@ -13,6 +13,11 @@ function Wordmark() {
   return <a className="wordmark" href="/" aria-label="Recordem home"><span className="dot" aria-hidden="true" />recordem</a>;
 }
 
+/** Both are in the prerendered page; the `signed-in` class index.html puts on <html> picks one. */
+function SignInOrOpen() {
+  return <><span className="if-out">Sign in</span><span className="if-in">Open app</span></>;
+}
+
 // The bars of the call: one every BAR seconds, each with the voice speaking at that moment (or none) and a height
 // that only depends on its index, so the server and the browser draw the same thing.
 const BARS = 150;
@@ -128,7 +133,7 @@ export function App() {
             <a href="#pricing">Pricing</a>
             <a href={GITHUB}>GitHub</a>
           </nav>
-          <a className="btn ghost small" href={APP}>Sign in</a>
+          <a className="btn ghost small" href={APP}><SignInOrOpen /></a>
         </div>
       </header>
 
@@ -233,7 +238,7 @@ export function App() {
             <p>Meeting memory, without the bot.</p>
           </div>
           <nav aria-label="Footer">
-            <a href={APP}>Sign in</a>
+            <a href={APP}><SignInOrOpen /></a>
             <a href={GITHUB}>GitHub</a>
             <a href={`${GITHUB}/blob/main/LICENSING.md`}>License</a>
           </nav>
