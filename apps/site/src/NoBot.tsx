@@ -11,7 +11,6 @@ const POINTS = {
   ours: [
     "Nothing joins the call. The recorder notices it on your Mac and starts.",
     "No one has to let it in. Works with Meet, Zoom and Webex, in the browser or their apps.",
-    "Your audio stays on your Mac. Only the transcript goes to your server.",
   ],
 };
 
