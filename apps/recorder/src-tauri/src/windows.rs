@@ -115,9 +115,14 @@ fn place_panel(app: &AppHandle, w: &WebviewWindow) {
     let _ = w.set_position(tauri::PhysicalPosition::new(x, at.y + size.height + 4.0 * k));
 }
 
-/// Closed; by the person (Esc, a button) the app they were in gets the keyboard back, unless our own window is open.
+/// Closed by the person (Esc, the icon): the app they were in gets the keyboard back.
 pub fn close_panel(app: &AppHandle) {
     hide_panel(app);
+    give_back_focus(app);
+}
+
+/// To the app that had it before one of our floating windows was clicked, unless our own window is open.
+fn give_back_focus(app: &AppHandle) {
     if !app.get_webview_window("main").is_some_and(|m| m.is_visible().unwrap_or(false)) {
         let _ = app.hide();
         // That took every window of the app; what floats stays.
@@ -162,7 +167,12 @@ pub fn sync_card(app: &AppHandle, want: bool) {
             }
         }
         (Some(w), false) => {
+            // A click on the card took the keyboard from the call.
+            let clicked = w.is_focused().unwrap_or(false);
             let _ = w.close();
+            if clicked {
+                give_back_focus(app);
+            }
         }
         _ => {}
     }
