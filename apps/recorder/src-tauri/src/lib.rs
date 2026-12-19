@@ -4,7 +4,7 @@
 // tells you when the notes are ready.
 //
 // What goes on at once is kept apart: the recording going on, the call being asked about, and every earlier recording
-// on its way to its notes (jobs.rs). The last ones never take the screen, so the next call is one click away as soon as
+// on its way to its notes (jobs.rs). Whose each recording is decides who sees it and as whom it is sent (owned.rs). The last ones never take the screen, so the next call is one click away as soon as
 // the last one ends. The windows hold no state: each asks `state` when told that something `changed`.
 //
 // A recording that couldn't be sent stays with the engine; it goes when the server is back, or when the app opens.
@@ -16,13 +16,15 @@ mod i18n;
 mod icons;
 mod jobs;
 mod oauth;
+mod owned;
 mod tray;
 mod update;
 mod windows;
 
 use api::Match;
 use i18n::{t, tf};
-use jobs::{Due, Jobs, Stage};
+use jobs::{Due, Stage};
+use owned::{Known, Recordings};
 use recordem_desktop::{Client, Event, Permission, PermissionItem, PermissionStatus, Settings, Silent, StartRecording, UploadStatus, Window};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -94,37 +96,6 @@ fn permission(id: &str) -> Option<Permission> {
     })
 }
 
-/// What the app knows of a recording, for the server (creating it) and the windows (its name, its meeting).
-#[derive(Debug, Clone, Default)]
-struct Known {
-    started_at: String,
-    call: Call,
-    meeting_id: Option<String>,
-    title: Option<String>,
-    /// Who recorded it (config.rs, `person`), kept with it by the engine too. None: from before it was kept.
-    person: Option<String>,
-}
-
-impl Known {
-    /// It is sent as whoever recorded it, and shown to nobody else.
-    fn belongs_to(&self, p: &Person) -> bool {
-        p.now.as_deref() == Some(self.person.as_deref().unwrap_or(&p.first))
-    }
-}
-
-/// Who is signed in now, and whose the recordings without an owner are.
-#[derive(Debug, Clone, Default, PartialEq)]
-struct Person {
-    now: Option<String>,
-    first: String,
-}
-
-impl Person {
-    fn of(c: &config::Config) -> Person {
-        Person { now: c.person(), first: c.first_person.clone() }
-    }
-}
-
 /// The recording going on.
 #[derive(Debug, Clone)]
 struct Recorded {
@@ -132,6 +103,8 @@ struct Recorded {
     window_id: String,
     started_at: String,
     live: bool,
+    /// It ends with its call; one started by hand has none.
+    has_call: bool,
     /// Who the call app shows speaking now.
     speaking: Vec<String>,
     /// When to try the server again, until it has the recording (it was out of reach when the call started).
@@ -142,7 +115,7 @@ struct Recorded {
 #[derive(Debug, Clone)]
 struct Asked {
     call: Call,
-    /// None while the server is asked.
+    /// None while the server is asked. Meetings of whoever is signed in: gone when that changes (`follow`).
     matches: Option<Vec<Match>>,
 }
 
@@ -150,17 +123,27 @@ struct Asked {
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 enum Card {
-    Notes { meeting_id: String, title: Option<String> },
+    Notes { recording_id: String, meeting_id: String, title: Option<String> },
     /// Couldn't be recorded or transcribed: trying again is the person's call.
     Failed { recording_id: String, title: Option<String> },
     /// Recorded, with a side of the call missing: "both", "microphone", "system-audio".
-    Silent { side: Silent, title: Option<String> },
+    Silent { recording_id: String, side: Silent, title: Option<String> },
     /// The sign-in ran out: nothing can be sent until they sign in again.
     SignIn,
     /// Another app takes the dictation shortcut.
     Shortcut,
     /// The engine didn't start.
     Engine,
+}
+
+impl Card {
+    /// The recording it tells of, if it does: such a card is only for the person who made that.
+    fn recording(&self) -> Option<&str> {
+        match self {
+            Card::Notes { recording_id, .. } | Card::Failed { recording_id, .. } | Card::Silent { recording_id, .. } => Some(recording_id),
+            Card::SignIn | Card::Shortcut | Card::Engine => None,
+        }
+    }
 }
 
 /// The notes card goes by itself, as the meeting is in the panel anyway.
@@ -171,8 +154,7 @@ struct Inner {
     recording: Option<Recorded>,
     asked: Option<Asked>,
     cards: Vec<(Card, Instant)>,
-    known: HashMap<String, Known>,
-    jobs: Jobs,
+    recordings: Recordings,
     /// The recording that ended last, and when: the card of a call right after it says it's safe.
     last: Option<(String, Instant)>,
     recent: Vec<api::Meeting>,
@@ -182,41 +164,57 @@ struct Inner {
     models_error: Option<String>,
     /// Quitting once the recording is closed.
     quitting: bool,
-    /// Whose meetings these are.
-    person: Person,
 }
 
 impl Inner {
     /// Follows the sign-in: what was asked of the server for one person, or tells of their meetings, isn't there for the
-    /// next. Their recordings stay (`known`, `jobs`, and the files), out of sight and unsent until they are back.
-    fn follow(&mut self, p: Person) {
-        if self.person == p {
-            return;
-        }
-        if self.person.now != p.now {
+    /// next. Their recordings stay (owned.rs), out of sight and unsent until they are back.
+    fn follow(&mut self, person: Option<String>) {
+        if self.recordings.follow(person) {
             self.recent.clear();
             self.recent_at = None;
-            self.cards.retain(|(c, _)| !matches!(c, Card::Notes { .. } | Card::Failed { .. } | Card::Silent { .. }));
+            self.cards.retain(|(c, _)| c.recording().is_none());
             self.asked = None;
             self.last = None;
         }
-        self.person = p;
-    }
-
-    fn mine(&self, id: &str) -> bool {
-        self.known.get(id).is_some_and(|k| k.belongs_to(&self.person))
-    }
-
-    /// What may be shown of a recording's name.
-    fn title(&self, id: &str) -> Option<String> {
-        self.known.get(id).filter(|k| k.belongs_to(&self.person))?.title.clone()
     }
 
     /// The server's list, asked for as `person`: too late if it's another by now.
-    fn take_recent(&mut self, list: Vec<api::Meeting>, person: &Person) {
-        if self.person == *person {
+    fn take_recent(&mut self, list: Vec<api::Meeting>, person: Option<&str>) {
+        if self.recordings.person() == person {
             self.recent = list;
         }
+    }
+
+    /// Puts up a card, unless it's already there; what went wrong before what went well. One about a recording is only
+    /// put up for its owner: asked here, in the same breath, as someone else may have signed in since it was made.
+    fn put(&mut self, c: Card) {
+        if c.recording().is_some_and(|id| self.recordings.mine(id).is_none()) || self.cards.iter().any(|(x, _)| *x == c) {
+            return;
+        }
+        if matches!(c, Card::Notes { .. }) { self.cards.push((c, Instant::now())) } else { self.cards.insert(0, (c, Instant::now())) }
+    }
+
+    /// The meeting being recorded, for the one recording it.
+    fn live_meeting(&self) -> Option<String> {
+        self.recordings.mine(&self.recording.as_ref()?.id)?.meeting_id.clone()
+    }
+
+    /// The recording going on, as the windows show it. Someone else's says only that there is one, so it can be stopped:
+    /// not its name, its app, who speaks, or where to follow it.
+    fn recording_view(&self, muted: bool, paused: bool) -> Option<RecordingView> {
+        let r = self.recording.as_ref()?;
+        let k = self.recordings.mine(&r.id);
+        Some(RecordingView {
+            title: k.and_then(|k| k.title.clone()),
+            app_name: k.and_then(|k| k.call.app_name.clone()),
+            started_at: r.started_at.clone(),
+            has_call: r.has_call,
+            live: k.is_some() && r.live && r.register_at.is_none(),
+            muted,
+            paused,
+            speaking: if k.is_some() { r.speaking.clone() } else { vec![] },
+        })
     }
 }
 
@@ -235,6 +233,8 @@ struct AppState {
     paused: AtomicBool,
     /// A recording is being started: a second click doesn't start another.
     starting: AtomicBool,
+    /// Who the engine was last told is signed in.
+    engine_knows: Mutex<Option<String>>,
     began: OnceLock<Instant>,
 }
 
@@ -279,6 +279,7 @@ fn settings(c: &config::Config) -> Settings {
         keep_audio: Some(c.keep_audio),
         share_reader_dumps: Some(c.share_reader_dumps),
         self_name: Some(c.account.clone()),
+        owner: Some(c.person().unwrap_or_default()),
         detect: Some(true),
     }
 }
@@ -286,22 +287,18 @@ fn settings(c: &config::Config) -> Settings {
 /// The app's state, about whoever is signed in now.
 fn inner(s: &AppState) -> std::sync::MutexGuard<'_, Inner> {
     let mut i = s.inner.lock().unwrap();
-    i.follow(Person::of(&config::load()));
+    i.follow(config::load().person());
     i
-}
-
-/// Who was signed in when this version came is whose the recordings without an owner are.
-fn note_first_person() {
-    if config::load().first_person.is_empty()
-        && let Some(p) = config::load().person()
-        && let Err(e) = config::update(|c| c.first_person = p)
-    {
-        eprintln!("first person not saved: {e}");
-    }
 }
 
 /// Something the windows or the menu bar show is different now.
 pub(crate) fn changed(app: &AppHandle) {
+    // A sign-in that ran out on its own: nobody else tells the engine. (Busy: it is being told right now.)
+    let st = app.state::<Shared>().inner().clone();
+    if st.engine_knows.try_lock().is_ok_and(|k| *k != config::load().person()) {
+        let app = app.clone();
+        std::thread::spawn(move || configure_engine(&app));
+    }
     let a = app.clone();
     let _ = app.run_on_main_thread(move || {
         tray::refresh(&a);
@@ -314,7 +311,7 @@ pub(crate) fn changed(app: &AppHandle) {
 fn busy(app: &AppHandle) -> bool {
     let s = app.state::<Shared>();
     let i = s.inner.lock().unwrap();
-    i.recording.is_some() || i.asked.is_some() || i.jobs.working() || s.starting.load(Ordering::Relaxed)
+    i.recording.is_some() || i.asked.is_some() || i.recordings.working() || s.starting.load(Ordering::Relaxed)
 }
 
 fn notify(app: &AppHandle, title: &str, body: &str) {
@@ -427,7 +424,7 @@ fn card(app: &AppHandle) -> Option<CardView> {
     let s = app.state::<Shared>();
     let i = inner(&s);
     if let Some(a) = &i.asked {
-        let saved = i.last.as_ref().filter(|(_, t)| i.recording.is_none() && t.elapsed() < Duration::from_secs(15 * 60)).map(|(id, _)| i.title(id));
+        let saved = i.last.as_ref().filter(|(_, t)| i.recording.is_none() && t.elapsed() < Duration::from_secs(15 * 60)).map(|(id, _)| i.recordings.title(id));
         return Some(CardView::Call { name: a.call.name(), call: a.call.clone(), matches: a.matches.clone(), saved });
     }
     // The rest waits for the end of the call: nothing in it can't.
@@ -441,23 +438,8 @@ fn card(app: &AppHandle) -> Option<CardView> {
     update::offered(app).map(|version| CardView::Update { version })
 }
 
-/// Puts up a card about a recording, for the one who made it.
-fn tell_about(app: &AppHandle, recording_id: &str, c: Card) {
-    let s = app.state::<Shared>();
-    let mine = inner(&s).mine(recording_id);
-    if mine {
-        tell(app, c);
-    }
-}
-
-/// Puts up a card, unless it's already there; what went wrong before what went well.
 fn tell(app: &AppHandle, c: Card) {
-    let s = app.state::<Shared>();
-    let mut i = inner(&s);
-    if !i.cards.iter().any(|(x, _)| *x == c) {
-        if matches!(c, Card::Notes { .. }) { i.cards.push((c, Instant::now())) } else { i.cards.insert(0, (c, Instant::now())) }
-    }
-    drop(i);
+    inner(&app.state::<Shared>()).put(c);
     changed(app);
 }
 
@@ -481,6 +463,8 @@ struct View {
     recording: Option<RecordingView>,
     recent: Vec<Row>,
     waiting: usize,
+    /// Recordings that don't say whose they are: only how many.
+    nobodys: usize,
     /// Nobody is signed in, and recordings wait for whoever made them.
     kept: bool,
     blind: Option<Item>,
@@ -513,19 +497,7 @@ async fn state(app: AppHandle) -> View {
     let permissions = if step == Step::Permissions { permissions(&app).iter().filter(|i| i.required || i.permission == Permission::Accessibility).map(item).collect() } else { vec![] };
     let card = card(&app);
     let i = inner(&s);
-    let recording = i.recording.as_ref().map(|r| {
-        let k = i.known.get(&r.id);
-        RecordingView {
-            title: i.title(&r.id),
-            app_name: k.and_then(|k| k.call.app_name.clone()),
-            started_at: r.started_at.clone(),
-            has_call: k.is_some_and(|k| k.call.app_id.is_some()),
-            live: r.live && r.register_at.is_none(),
-            muted: s.muted.load(Ordering::Relaxed),
-            paused: s.paused.load(Ordering::Relaxed),
-            speaking: r.speaking.clone(),
-        }
-    });
+    let recording = i.recording_view(s.muted.load(Ordering::Relaxed), s.paused.load(Ordering::Relaxed));
     let (done, total) = i.models.unwrap_or_default();
     View {
         app: config::APP,
@@ -538,9 +510,10 @@ async fn state(app: AppHandle) -> View {
         models: ModelsState { done, total, error: i.models_error.clone() },
         recording,
         recent: rows(&i),
-        waiting: i.jobs.waiting(|id| i.mine(id)),
+        waiting: i.recordings.waiting(),
+        nobodys: if step == Step::SignIn { 0 } else { i.recordings.nobodys().len() },
         // Signed out: whoever signs in should know they are there.
-        kept: i.person.now.is_none() && i.jobs.all().any(|(_, s)| matches!(s, Stage::Waiting { .. })),
+        kept: i.recordings.kept(),
         blind: blind.filter(|_| !c.unnamed || !c.onboarded),
         card,
         update: update::available(),
@@ -550,17 +523,17 @@ async fn state(app: AppHandle) -> View {
 
 /// The last calls: the server's, with what is still happening to them, and above them those it doesn't have yet.
 fn rows(i: &Inner) -> Vec<Row> {
-    let now_recorded = i.recording.as_ref().and_then(|r| i.known.get(&r.id)).and_then(|k| k.meeting_id.clone());
+    let now_recorded = i.live_meeting();
     let jobs: Vec<(&str, &Known, &'static str)> = i
-        .jobs
-        .all()
-        .filter_map(|(id, s)| {
+        .recordings
+        .after_the_call()
+        .map(|(id, k, s)| {
             let state = match s {
                 Stage::Failed => "failed",
                 Stage::Waiting { tries: 1.., .. } => "waiting",
                 _ => "soon",
             };
-            Some((id, i.known.get(id).filter(|k| k.belongs_to(&i.person))?, state))
+            (id, k, state)
         })
         .collect();
     let mut out: Vec<Row> = jobs
@@ -592,7 +565,7 @@ fn refresh_recent(app: &AppHandle, older_than: Duration) {
     tauri::async_runtime::spawn(async move {
         match api::recent(&c, 8).await {
             Ok(list) => {
-                inner(&app.state::<Shared>()).take_recent(list, &Person::of(&c));
+                inner(&app.state::<Shared>()).take_recent(list, c.person().as_deref());
                 changed(&app);
             }
             Err(e) => eprintln!("recent meetings: {e}"),
@@ -696,12 +669,16 @@ fn set_addresses(c: &mut config::Config, api: &str, auth: &str, web: &str) {
     c.web_url = clean(web);
 }
 
-/// The engine follows the app's settings (server, languages, mic…).
-fn configure_engine(app: &AppHandle, c: &config::Config) {
-    if let Ok(e) = engine(app)
-        && let Err(err) = e.configure(&settings(c))
-    {
-        eprintln!("engine settings: {err}");
+/// The engine follows the app's settings (server, languages, mic…) and who is signed in. One at a time, each with the
+/// settings as they are then: the last word is the latest.
+fn configure_engine(app: &AppHandle) {
+    let Ok(e) = engine(app) else { return };
+    let st = app.state::<Shared>().inner().clone();
+    let mut knows = st.engine_knows.lock().unwrap();
+    let c = config::load();
+    match e.configure(&settings(&c)) {
+        Ok(()) => *knows = c.person(),
+        Err(err) => eprintln!("engine settings: {err}"),
     }
 }
 
@@ -733,7 +710,7 @@ async fn set_config(app: AppHandle, patch: Patch) -> Result<(), String> {
     })
     .map_err(failed("err_generic"))?;
     i18n::pick(&c.ui_language);
-    configure_engine(&app, &c);
+    configure_engine(&app);
     if let Some(on) = login {
         apply_autostart(&app, on);
     }
@@ -753,16 +730,17 @@ async fn begin_login(app: &AppHandle) -> Result<(), String> {
 #[tauri::command]
 async fn login(app: AppHandle, api_url: Option<String>, auth_url: Option<String>, web_url: Option<String>) -> Result<(), String> {
     if let (Some(api), Some(auth), Some(web)) = (api_url, auth_url, web_url) {
-        let c = config::update(|c| set_addresses(c, &api, &auth, &web)).map_err(failed("err_generic"))?;
-        configure_engine(&app, &c);
+        config::update(|c| set_addresses(c, &api, &auth, &web)).map_err(failed("err_generic"))?;
+        configure_engine(&app);
     }
     untell(&app, |c| *c == Card::SignIn);
     begin_login(&app).await
 }
 
 #[tauri::command]
-fn logout(app: AppHandle) -> Result<(), String> {
+async fn logout(app: AppHandle) -> Result<(), String> {
     oauth::sign_out().map_err(failed("err_generic"))?;
+    configure_engine(&app);
     dictation::send(dictation::In::Settings);
     changed(&app);
     Ok(())
@@ -775,15 +753,14 @@ async fn signed_in(app: &AppHandle) -> anyhow::Result<String> {
         let _ = oauth::sign_out();
         return Err(e);
     }
-    note_first_person();
     let who = oauth::who(&c).await.unwrap_or_default();
     let c = config::update(|c| c.account = who)?;
-    configure_engine(app, &c);
+    configure_engine(app);
     apply_autostart(app, c.launch_at_login);
     untell(app, |c| *c == Card::SignIn);
     let st = app.state::<Shared>();
     let at = st.clock();
-    st.inner.lock().unwrap().jobs.hurry(None, at);
+    inner(&st).recordings.hurry(None, at);
     get_models(app);
     resume(app.clone()).await;
     refresh_recent(app, Duration::ZERO);
@@ -800,9 +777,9 @@ async fn on_link(app: AppHandle, url: tauri::Url) {
     let result = match url.host_str() {
         Some("login") => {
             if let (Some(api), Some(auth)) = (q.get("api"), q.get("auth"))
-                && let Ok(c) = config::update(|c| set_addresses(c, api, auth, q.get("web").map(String::as_str).unwrap_or(api)))
+                && config::update(|c| set_addresses(c, api, auth, q.get("web").map(String::as_str).unwrap_or(api))).is_ok()
             {
-                configure_engine(&app, &c);
+                configure_engine(&app);
             }
             begin_login(&app).await
         }
@@ -920,8 +897,8 @@ async fn use_model(app: AppHandle, slot: String, model: String) -> Result<(), St
     if !list.iter().any(|m| m.id == model && m.installed) {
         return Err(format!("{model} isn't downloaded yet"));
     }
-    let c = config::update(|c| if slot == "live" { c.asr_live = model } else { c.asr_final = model }).map_err(failed("err_generic"))?;
-    configure_engine(&app, &c);
+    config::update(|c| if slot == "live" { c.asr_live = model } else { c.asr_final = model }).map_err(failed("err_generic"))?;
+    configure_engine(&app);
     dictation::send(dictation::In::Settings);
     Ok(())
 }
@@ -1009,7 +986,7 @@ fn on_call(app: &AppHandle, window: Window) {
     }
     let st = app.state::<Shared>();
     {
-        let mut i = st.inner.lock().unwrap();
+        let mut i = inner(&st);
         if i.asked.is_some() || (i.recording.is_some() && window.platform.is_none()) {
             return;
         }
@@ -1019,7 +996,8 @@ fn on_call(app: &AppHandle, window: Window) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let call = Call::of(&window);
-        let matches = look_up(&config::load(), &call).await.unwrap_or_else(|e| {
+        let c = config::load();
+        let matches = look_up(&c, &call).await.unwrap_or_else(|e| {
             eprintln!("couldn't look up this call: {e}");
             vec![]
         });
@@ -1034,7 +1012,7 @@ fn on_call(app: &AppHandle, window: Window) {
         changed(&app);
         if let (true, Some(m), false) = (on_call == "auto", one, st.recording()) {
             let title = m.title.clone().unwrap_or_else(|| t("untitled"));
-            match begin(&app, call, Some(m)).await {
+            match begin(&app, call, Some(m), c.person()).await {
                 Ok(_) => notify(&app, &format!("{}: {title}", t("recording")), &t("o_tell")),
                 Err(e) => eprintln!("couldn't record by itself: {e}"),
             }
@@ -1045,34 +1023,39 @@ fn on_call(app: &AppHandle, window: Window) {
 /// "Record" on the card, linked to one of the meetings it offered, or to a new one.
 #[tauri::command]
 async fn record(app: AppHandle, meeting_id: Option<String>) -> Result<(), String> {
-    let asked = app.state::<Shared>().inner.lock().unwrap().asked.clone().ok_or_else(|| t("m_gone"))?;
+    let (asked, person) = {
+        let st = app.state::<Shared>();
+        let i = inner(&st);
+        (i.asked.clone().ok_or_else(|| t("m_gone"))?, i.recordings.person().map(String::from))
+    };
     let picked = meeting_id.and_then(|id| asked.matches.unwrap_or_default().into_iter().find(|m| m.meeting_id == id));
-    begin(&app, asked.call, picked).await.map(drop)
+    begin(&app, asked.call, picked, person).await.map(drop)
 }
 
 /// "Record now", with no call noticed: it starts at once, and lands on the meeting of yours that is now, if one is.
 #[tauri::command]
 async fn record_now(app: AppHandle) -> Result<(), String> {
-    if app.state::<Shared>().inner.lock().unwrap().asked.is_some() {
-        // A call is being asked about: that is the one.
-        let first = app.state::<Shared>().inner.lock().unwrap().asked.as_ref().and_then(|a| a.matches.as_ref()?.first().map(|m| m.meeting_id.clone()));
+    // A call is being asked about: that is the one.
+    let asked = inner(&app.state::<Shared>()).asked.as_ref().map(|a| a.matches.as_ref().and_then(|m| m.first()).map(|m| m.meeting_id.clone()));
+    if let Some(first) = asked {
         return record(app, first).await;
     }
-    begin(&app, Call::default(), None).await.map(drop)
+    begin(&app, Call::default(), None, config::load().person()).await.map(drop)
 }
 
-async fn begin(app: &AppHandle, call: Call, picked: Option<Match>) -> Result<String, String> {
+/// `person`: who said so, and whose meeting `picked` is.
+async fn begin(app: &AppHandle, call: Call, picked: Option<Match>, person: Option<String>) -> Result<String, String> {
     let st = app.state::<Shared>();
     if st.starting.swap(true, Ordering::Relaxed) {
         return Err(String::new());
     }
-    let r = begin_one(app, call, picked).await.map_err(failed("e_start"));
+    let r = begin_one(app, call, picked, person).await.map_err(failed("e_start"));
     st.starting.store(false, Ordering::Relaxed);
     changed(app);
     r
 }
 
-async fn begin_one(app: &AppHandle, call: Call, picked: Option<Match>) -> anyhow::Result<String> {
+async fn begin_one(app: &AppHandle, call: Call, picked: Option<Match>, person: Option<String>) -> anyhow::Result<String> {
     let st = app.state::<Shared>();
     let e = engine(app).map_err(anyhow::Error::msg)?;
     // Another call is being recorded: that one ends first (its audio is closed in a moment; the rest goes on behind).
@@ -1088,7 +1071,11 @@ async fn begin_one(app: &AppHandle, call: Call, picked: Option<Match>) -> anyhow
     }
     let cfg = config::load();
     let title = picked.as_ref().and_then(|m| m.title.clone()).or_else(|| call.name());
-    let person = cfg.person();
+    anyhow::ensure!(cfg.person() == person, "someone else signed in");
+    // The engine writes down whose it is, as it was last told.
+    if *st.engine_knows.lock().unwrap() != person {
+        configure_engine(app);
+    }
     let now_button = call.window_id.is_none();
     let meeting_id = picked.map(|m| m.meeting_id);
     let id = uuid::Uuid::new_v4().to_string();
@@ -1097,7 +1084,7 @@ async fn begin_one(app: &AppHandle, call: Call, picked: Option<Match>) -> anyhow
         window_id: String::new(),
         upload_token: None,
         recording_id: Some(id.clone()),
-        metadata: serde_json::json!({ "meeting_id": meeting_id, "title": title, "person": person }),
+        metadata: serde_json::json!({ "meeting_id": meeting_id, "title": title }),
     };
     // It starts right away, before the server answers: its upload token follows (register), and offline it waits.
     let wanted = call.window_id.clone();
@@ -1116,48 +1103,51 @@ async fn begin_one(app: &AppHandle, call: Call, picked: Option<Match>) -> anyhow
     {
         let mut i = st.inner.lock().unwrap();
         i.asked = None;
-        i.recording = Some(Recorded { id: id.clone(), window_id, started_at: started_at.clone(), live: cfg.live, speaking: vec![], register_at: Some(u64::MAX) });
-        i.known.insert(id.clone(), Known { started_at, call: call.clone(), meeting_id, title, person });
+        i.recording = Some(Recorded { id: id.clone(), window_id, started_at: started_at.clone(), live: cfg.live, has_call: call.app_id.is_some(), speaking: vec![], register_at: Some(u64::MAX) });
+        i.recordings.add(&id, Known { started_at, call: call.clone(), meeting_id, title, owner: person });
     }
     let (app2, id2) = (app.clone(), id.clone());
     tauri::async_runtime::spawn(async move {
         if now_button
             && let Ok(matches) = look_up(&cfg, &call).await
             && let Some(m) = sure(&matches)
-            && let Some(k) = app2.state::<Shared>().inner.lock().unwrap().known.get_mut(&id2)
         {
-            (k.meeting_id, k.title) = (Some(m.meeting_id), m.title);
+            // Asked for with the sign-in it started with (`cfg`), so it is its owner's meeting whoever is here by now.
+            app2.state::<Shared>().inner.lock().unwrap().recordings.learn(&id2, |k| (k.meeting_id, k.title) = (Some(m.meeting_id), m.title));
         }
         register_now(&app2, &id2).await;
     });
     Ok(id)
 }
 
-/// What is known of a recording; one left by an earlier run is read from the engine, as it may ask for a token before
-/// `resume` gets to it. Never made up: without its start, it would land on the calendar at the time it was sent.
-async fn known(app: &AppHandle, id: &str) -> anyhow::Result<Known> {
-    if let Some(k) = app.state::<Shared>().inner.lock().unwrap().known.get(id).cloned() {
-        return Ok(k);
+/// What is known of a recording, for its owner; one left by an earlier run is read from the engine, as it may ask for a
+/// token before `resume` gets to it. Never made up: without its start, it would land on the calendar at the time it was
+/// sent. Comes with the settings it was true for: what is done with it goes out with those.
+async fn known(app: &AppHandle, id: &str) -> anyhow::Result<(Known, config::Config)> {
+    if !app.state::<Shared>().inner.lock().unwrap().recordings.has(id) {
+        let e = engine(app).map_err(anyhow::Error::msg)?;
+        let pending = tauri::async_runtime::spawn_blocking(move || e.pending()).await??;
+        let p = pending.iter().find(|p| p.recording_id == id).ok_or_else(|| anyhow::anyhow!("the recording isn't on this Mac"))?;
+        app.state::<Shared>().inner.lock().unwrap().recordings.add(id, left_behind(p));
     }
-    let e = engine(app).map_err(anyhow::Error::msg)?;
-    let pending = tauri::async_runtime::spawn_blocking(move || e.pending()).await??;
-    let p = pending.iter().find(|p| p.recording_id == id).ok_or_else(|| anyhow::anyhow!("the recording isn't on this Mac"))?;
-    Ok(app.state::<Shared>().inner.lock().unwrap().known.entry(id.to_string()).or_insert_with(|| left_behind(p)).clone())
+    let cfg = config::load();
+    let st = app.state::<Shared>();
+    let i = inner(&st);
+    let k = i.recordings.mine(id).filter(|_| i.recordings.person() == cfg.person().as_deref()).cloned();
+    Ok((k.ok_or_else(|| anyhow::anyhow!("recorded by someone who isn't signed in: it waits for them"))?, cfg))
 }
 
 /// A recording an earlier run left behind, as the engine kept it.
 fn left_behind(p: &recordem_desktop::Pending) -> Known {
     let s = |k: &str| p.metadata.get(k).and_then(|v| v.as_str()).map(String::from);
-    Known { started_at: p.started_at.clone(), call: Call { window_id: None, ..Call::of(&p.window) }, meeting_id: s("meeting_id"), title: s("title"), person: s("person") }
+    Known { started_at: p.started_at.clone(), call: Call { window_id: None, ..Call::of(&p.window) }, meeting_id: s("meeting_id"), title: s("title"), owner: p.owner.clone() }
 }
 
 /// Creates the recording on the server (idempotent by id) with an upload token, and hands the token to the engine,
 /// which sends with it. Also how a recording whose token expired gets a fresh one. Only as the person who recorded it:
 /// with someone else signed in it waits (and `api` refuses when that changes on the way).
 async fn register(app: &AppHandle, id: &str) -> anyhow::Result<()> {
-    let k = known(app, id).await?;
-    let cfg = config::load();
-    anyhow::ensure!(k.belongs_to(&Person::of(&cfg)), "recorded by someone else: it waits for them to sign in");
+    let (k, cfg) = known(app, id).await?;
     let r = api::create(&cfg, &api::NewRecording {
         id,
         meeting_id: k.meeting_id.as_deref(),
@@ -1168,9 +1158,10 @@ async fn register(app: &AppHandle, id: &str) -> anyhow::Result<()> {
         upload: true,
     })
     .await?;
-    let named = app.state::<Shared>().inner.lock().unwrap().known.get_mut(id).and_then(|now| {
+    let mut named = None;
+    app.state::<Shared>().inner.lock().unwrap().recordings.learn(id, |now| {
         now.meeting_id = Some(r.meeting_id.clone());
-        now.title.clone().filter(|_| k.title.is_none())
+        named = now.title.clone().filter(|_| k.title.is_none());
     });
     // Named while it was being created (on_named): the meeting was made without it.
     if let Some(t) = named
@@ -1195,7 +1186,9 @@ async fn register_now(app: &AppHandle, id: &str) {
         let mut i = st.inner.lock().unwrap();
         match i.recording.as_mut().filter(|rec| rec.id == id) {
             Some(rec) => rec.register_at = r.is_err().then_some(at + 30),
-            None if r.is_err() => i.jobs.unsent(id, at),
+            // Someone else's, in truth: they said it was theirs, and the server knows better.
+            None if r.as_ref().is_err_and(|e| e.is::<api::Refused>()) => i.recordings.failed(id),
+            None if r.is_err() => i.recordings.unsent(id, at),
             None => {}
         }
     }
@@ -1221,12 +1214,12 @@ fn every_second(app: &AppHandle) {
         if i.cards.len() != before {
             changed(app);
         }
-        let mine = |id: &str| i.known.get(id).is_some_and(|k| k.belongs_to(&i.person));
+        let mine = |id: &str| i.recordings.mine(id).is_some();
         let live = i.recording.as_mut().filter(|r| r.register_at.is_some_and(|t| t <= at) && mine(&r.id)).map(|r| {
             r.register_at = Some(u64::MAX);
             r.id.clone()
         });
-        (i.jobs.due(at, mine), live)
+        (i.recordings.due(at), live)
     };
     for id in live.into_iter().chain(due.iter().filter_map(|d| if let Due::Send(id) = d { Some(id.clone()) } else { None })) {
         let app = app.clone();
@@ -1238,21 +1231,17 @@ fn every_second(app: &AppHandle) {
 }
 
 async fn look_for_notes(app: AppHandle, id: String) {
-    let c = config::load();
+    let Ok((k, c)) = known(&app, &id).await else { return };
     let found = api::notes_ready(&c, &id).await.unwrap_or_else(|e| {
         eprintln!("notes of {id}: {e}");
         false
     });
     let st = app.state::<Shared>();
-    let k = {
-        let at = st.clock();
-        let mut i = st.inner.lock().unwrap();
-        i.jobs.looked(&id, found, at);
-        i.known.get(&id).cloned().unwrap_or_default()
-    };
+    let at = st.clock();
+    st.inner.lock().unwrap().recordings.looked(&id, found, at);
     if found && let Some(meeting_id) = k.meeting_id {
         let title = api::meeting(&c, &meeting_id).await.ok().and_then(|m| m.title).or(k.title);
-        tell_about(&app, &id, Card::Notes { meeting_id, title });
+        tell(&app, Card::Notes { recording_id: id, meeting_id, title });
         refresh_recent(&app, Duration::ZERO);
     }
 }
@@ -1292,8 +1281,33 @@ fn stop(app: AppHandle) {
 fn retry(app: AppHandle, recording_id: String) {
     let st = app.state::<Shared>();
     let at = st.clock();
-    st.inner.lock().unwrap().jobs.hurry(Some(&recording_id), at);
+    inner(&st).recordings.hurry(Some(&recording_id), at);
     untell(&app, |c| matches!(c, Card::Failed { recording_id: r, .. } if *r == recording_id));
+}
+
+/// "These are mine", on the recordings that don't say whose they are.
+#[tauri::command]
+async fn claim_recordings(app: AppHandle) -> Result<(), String> {
+    let (ids, person) = {
+        let st = app.state::<Shared>();
+        let i = inner(&st);
+        (i.recordings.nobodys(), i.recordings.person().map(String::from))
+    };
+    claim(&app, ids, person.unwrap_or_default(), false).await.map_err(failed("err_generic"))
+}
+
+/// Writes it down with each recording (the engine refuses when that isn't who is signed in), and they go on their way.
+async fn claim(app: &AppHandle, ids: Vec<String>, person: String, same_person: bool) -> anyhow::Result<()> {
+    if !ids.is_empty() {
+        let e = engine(app).map_err(anyhow::Error::msg)?;
+        let (ids2, p) = (ids.clone(), person.clone());
+        tauri::async_runtime::spawn_blocking(move || e.claim_recordings(&ids2, &p)).await??;
+        let st = app.state::<Shared>();
+        let at = st.clock();
+        st.inner.lock().unwrap().recordings.claim(&ids, &person, same_person, at);
+        changed(app);
+    }
+    Ok(())
 }
 
 /// ✕ on the card: "not now" for a call or an update, read for the rest.
@@ -1346,14 +1360,15 @@ fn open(app: AppHandle, meeting_id: String) -> Result<(), String> {
     app.opener().open_url(api::meeting_url(&config::load(), &meeting_id), None::<&str>).map_err(failed("err_generic"))
 }
 
+/// Whether the menu offers to follow the recording: only to the one recording it.
+pub(crate) fn can_follow(app: &AppHandle) -> bool {
+    inner(&app.state::<Shared>()).live_meeting().is_some()
+}
+
 /// The meeting being recorded, in the portal (its transcript grows live there).
 #[tauri::command]
 fn open_live(app: AppHandle) -> Result<(), String> {
-    let id = {
-        let st = app.state::<Shared>();
-        let i = st.inner.lock().unwrap();
-        i.recording.as_ref().and_then(|r| i.known.get(&r.id)).and_then(|k| k.meeting_id.clone())
-    };
+    let id = inner(&app.state::<Shared>()).live_meeting();
     open(app, id.ok_or_else(|| t("m_waiting"))?)
 }
 
@@ -1459,7 +1474,7 @@ fn closed(app: &AppHandle, id: &str) {
         }
         i.recording = None;
         i.last = Some((id.into(), Instant::now()));
-        i.jobs.ended(id);
+        i.recordings.ended(id);
         i.quitting
     };
     st.muted.store(false, Ordering::Relaxed);
@@ -1486,13 +1501,13 @@ fn on_event(app: &AppHandle, e: Event) {
         Event::CaptureEnded { recording_id, .. } => closed(app, &recording_id),
         Event::RecordingEnded { recording_id, silent, error, .. } => {
             closed(app, &recording_id);
-            let title = inner(&st).title(&recording_id);
+            let title = inner(&st).recordings.title(&recording_id);
             if let Some(e) = error {
                 eprintln!("recording {recording_id}: {e}");
-                st.inner.lock().unwrap().jobs.failed(&recording_id);
-                tell_about(app, &recording_id.clone(), Card::Failed { recording_id, title });
+                st.inner.lock().unwrap().recordings.failed(&recording_id);
+                tell(app, Card::Failed { recording_id, title });
             } else if let Some(side) = silent {
-                tell_about(app, &recording_id, Card::Silent { side, title });
+                tell(app, Card::Silent { recording_id, side, title });
             }
         }
         Event::UploadStatus { recording_id, status, error, .. } => on_upload(app, recording_id, status, error),
@@ -1569,16 +1584,16 @@ fn on_event(app: &AppHandle, e: Event) {
 fn engine_gone(app: &AppHandle) {
     let rec = {
         let st = app.state::<Shared>();
-        let mut i = st.inner.lock().unwrap();
+        let mut i = inner(&st);
         i.asked = None;
         let rec = i.recording.take();
         if let Some(r) = &rec {
-            i.jobs.failed(&r.id);
+            i.recordings.failed(&r.id);
         }
-        rec.map(|r| (i.title(&r.id), r.id))
+        rec.map(|r| (i.recordings.title(&r.id), r.id))
     };
     if let Some((title, recording_id)) = rec {
-        tell_about(app, &recording_id.clone(), Card::Failed { recording_id, title });
+        tell(app, Card::Failed { recording_id, title });
     }
     changed(app);
 }
@@ -1587,34 +1602,36 @@ fn engine_gone(app: &AppHandle) {
 /// meeting once the server has it (`register` names it otherwise).
 fn on_named(app: &AppHandle, window: Window) {
     let Some(title) = window.title.as_deref().and_then(recordem_desktop::meeting_title) else { return };
-    let meeting_id = {
+    let id = {
         let st = app.state::<Shared>();
         let mut i = st.inner.lock().unwrap();
         let Some(id) = i.recording.as_ref().filter(|r| r.window_id == window.id).map(|r| r.id.clone()) else { return };
-        let Some(k) = i.known.get_mut(&id).filter(|k| k.title.is_none()) else { return };
-        k.title = Some(title.clone());
-        k.meeting_id.clone().filter(|_| i.mine(&id))
+        let mut new = false;
+        i.recordings.learn(&id, |k| {
+            new = k.title.is_none();
+            k.title.get_or_insert_with(|| title.clone());
+        });
+        if !new {
+            return;
+        }
+        id
     };
     changed(app);
-    if let Some(m) = meeting_id {
-        tauri::async_runtime::spawn(async move {
-            if let Err(e) = api::rename(&config::load(), &m, &title).await {
-                eprintln!("meeting {m} not renamed: {e}");
-            }
-        });
-    }
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Ok((Known { meeting_id: Some(m), .. }, c)) = known(&app, &id).await
+            && let Err(e) = api::rename(&c, &m, &title).await
+        {
+            eprintln!("meeting {m} not renamed: {e}");
+        }
+    });
 }
 
 /// How a recording after its call goes. Only a failure is shown; for the rest the notes card says all there is to say.
 fn on_upload(app: &AppHandle, id: String, status: UploadStatus, error: Option<String>) {
     let st = app.state::<Shared>();
     let at = st.clock();
-    let (needs_them, moved) = {
-        let mut i = st.inner.lock().unwrap();
-        let before = i.jobs.stage(&id).cloned();
-        let needs_them = i.jobs.status(&id, status, at);
-        (needs_them, before != i.jobs.stage(&id).cloned())
-    };
+    let (needs_them, moved) = st.inner.lock().unwrap().recordings.status(&id, status, at);
     if let Some(e) = error {
         eprintln!("recording {id}: {e}");
     }
@@ -1624,8 +1641,10 @@ fn on_upload(app: &AppHandle, id: String, status: UploadStatus, error: Option<St
     if needs_them {
         let app = app.clone();
         tauri::async_runtime::spawn(async move {
-            let title = known(&app, &id).await.ok().and_then(|k| k.title);
-            tell_about(&app, &id.clone(), Card::Failed { recording_id: id, title });
+            if let Ok((k, _)) = known(&app, &id).await {
+                tell(&app, Card::Failed { recording_id: id, title: k.title });
+            }
+            changed(&app);
         });
     } else if moved {
         // Transcribing says how far it is every second: only a change of step is news.
@@ -1637,16 +1656,25 @@ fn on_upload(app: &AppHandle, id: String, status: UploadStatus, error: Option<St
 /// offline, or waiting longer than a token lives) get one here.
 async fn resume(app: AppHandle) {
     let Ok(e) = engine(&app) else { return };
-    let pending = tauri::async_runtime::spawn_blocking(move || e.pending()).await.ok().and_then(Result::ok).unwrap_or_default();
+    let Ok(Ok(pending)) = tauri::async_runtime::spawn_blocking(move || e.pending()).await else { return };
     let st = app.state::<Shared>();
     let at = st.clock();
     {
         let mut i = st.inner.lock().unwrap();
         for p in pending.iter().filter(|p| p.ended_at.is_some()) {
-            i.known.entry(p.recording_id.clone()).or_insert_with(|| left_behind(p));
-            if p.needs_token && !matches!(i.jobs.stage(&p.recording_id), Some(Stage::Transcribing | Stage::Sending { .. })) {
-                i.jobs.status(&p.recording_id, UploadStatus::Waiting, at);
+            i.recordings.add(&p.recording_id, left_behind(p));
+            if p.needs_token {
+                i.recordings.needs_token(&p.recording_id, at);
             }
+        }
+    }
+    // The update found this person signed in: the older recordings are theirs. Written down once.
+    let c = config::load();
+    if let Some(p) = c.person().filter(|p| c.older_are.as_ref() == Some(p)) {
+        let ids = pending.iter().filter(|p| p.owner.is_none()).map(|p| p.recording_id.clone()).collect();
+        match claim(&app, ids, p, true).await {
+            Ok(()) => drop(config::update(|c| c.older_are = Some(String::new()))),
+            Err(e) => eprintln!("older recordings: {e}"),
         }
     }
     changed(&app);
@@ -1671,8 +1699,10 @@ fn start_engine(app: &AppHandle) -> Result<(), String> {
     let (tx, rx) = std::sync::mpsc::channel();
     std::thread::spawn(move || rx.into_iter().for_each(|e| on_event(&h, e)));
     let client = Client::start(opts, move |e| drop(tx.send(e))).map_err(|e| e.to_string())?;
-    let ready = client.init(&settings(&config::load())).map_err(|e| e.to_string())?;
+    let c = config::load();
+    let ready = client.init(&settings(&c)).map_err(|e| e.to_string())?;
     let st = app.state::<Shared>();
+    *st.engine_knows.lock().unwrap() = c.person();
     st.models_ready.store(ready.models_ready, Ordering::Relaxed);
     let _ = st.engine.set(client);
     Ok(())
@@ -1695,7 +1725,7 @@ pub fn run() {
             // Lives in the menu bar only (no Dock icon).
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             config::first_run(best_model);
-            note_first_person();
+            config::note_older();
             let cfg = config::load();
             i18n::pick(&cfg.ui_language);
             tray::build(&handle)?;
@@ -1763,7 +1793,7 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             state, looked, app_icon, get_config, set_config, login, logout, install_update, models, download_model, cancel_model_download, delete_model, use_model, download_models, request_permission, open_permission, finish_onboarding,
-            record, record_now, toggle_mute, toggle_pause, stop, retry, dismiss, show, close_panel, open_portal, open, open_live, dictation_history, dictation_clear, copy_text, choose_shortcut, quit_app, windows::fit
+            record, record_now, toggle_mute, toggle_pause, stop, retry, claim_recordings, dismiss, show, close_panel, open_portal, open, open_live, dictation_history, dictation_clear, copy_text, choose_shortcut, quit_app, windows::fit
         ])
         .build(tauri::generate_context!())
         .expect("error while running the recorder")
@@ -1779,72 +1809,79 @@ pub fn run() {
 mod tests {
     use super::*;
 
-    fn known(title: &str, meeting: Option<&str>, at: &str) -> Known {
-        Known { title: Some(title.into()), meeting_id: meeting.map(String::from), started_at: at.into(), ..Default::default() }
+    fn known(owner: &str, title: &str, meeting: Option<&str>, at: &str) -> Known {
+        Known { title: Some(title.into()), meeting_id: meeting.map(String::from), started_at: at.into(), owner: Some(owner.into()), call: Call { app_name: Some("Zoom".into()), ..Default::default() } }
     }
 
     fn meeting(id: &str, at: &str) -> api::Meeting {
         api::Meeting { id: id.into(), title: Some(id.into()), starts_at: at.into(), live: false }
     }
 
+    /// Ana, recording "Going on", with a call sent and one waiting for the connection.
+    fn ana() -> Inner {
+        let mut i = Inner::default();
+        i.follow(Some("ana".into()));
+        i.recent = vec![meeting("sent", "2026-12-19T13:00:00Z"), meeting("old", "2026-12-18T09:00:00Z"), meeting("now", "2026-12-19T15:00:00Z")];
+        i.recordings.add("r1", known("ana", "Launch review", Some("sent"), "2026-12-19T13:00:00Z"));
+        i.recordings.add("r2", known("ana", "Offline call", None, "2026-12-19T14:00:00Z"));
+        i.recordings.add("r3", known("ana", "Going on", Some("now"), "2026-12-19T15:00:00Z"));
+        i.recordings.status("r1", UploadStatus::Done, 0);
+        i.recordings.unsent("r2", 0);
+        i.recording = Some(Recorded { id: "r3".into(), window_id: "w".into(), started_at: "2026-12-19T15:00:00Z".into(), live: true, has_call: true, speaking: vec!["Carla Dias".into()], register_at: None });
+        i
+    }
+
     #[test]
     fn recent_calls_have_each_call_once_with_what_is_happening_to_it() {
-        let mut i = Inner { recent: vec![meeting("sent", "2026-12-19T13:00:00Z"), meeting("old", "2026-12-18T09:00:00Z"), meeting("now", "2026-12-19T15:00:00Z")], person: person("ana", "ana"), ..Default::default() };
-        i.known.insert("r1".into(), known("Launch review", Some("sent"), "2026-12-19T13:00:00Z"));
-        i.known.insert("r2".into(), known("Offline call", None, "2026-12-19T14:00:00Z"));
-        i.known.insert("r3".into(), known("Going on", Some("now"), "2026-12-19T15:00:00Z"));
-        i.jobs.status("r1", UploadStatus::Done, 0);
-        i.jobs.unsent("r2", 0);
-        i.recording = Some(Recorded { id: "r3".into(), window_id: "w".into(), started_at: String::new(), live: true, speaking: vec![], register_at: None });
-        let got: Vec<_> = rows(&i).into_iter().map(|r| (r.title.unwrap(), r.state)).collect();
+        let got: Vec<_> = rows(&ana()).into_iter().map(|r| (r.title.unwrap(), r.state)).collect();
         assert_eq!(got, [("Offline call".into(), Some("waiting")), ("sent".into(), Some("soon")), ("old".to_string(), None)]);
     }
 
-    fn person(now: &str, first: &str) -> Person {
-        Person { now: Some(now.into()).filter(|n: &String| !n.is_empty()), first: first.into() }
+    #[test]
+    fn someone_elses_recording_can_be_stopped_and_nothing_else_is_said_of_it() {
+        let mut i = ana();
+        let hers = i.recording_view(true, false).unwrap();
+        assert_eq!((hers.title.as_deref(), hers.app_name.as_deref(), hers.live, hers.speaking.len()), (Some("Going on"), Some("Zoom"), true, 1));
+        assert_eq!(i.live_meeting().as_deref(), Some("now"));
+        for who in [None, Some("bia".to_string())] {
+            i.follow(who);
+            let v = i.recording_view(true, false).expect("it goes on, so it shows");
+            assert!(v.title.is_none() && v.app_name.is_none() && !v.live && v.speaking.is_empty());
+            assert!(v.muted && v.has_call && v.started_at == hers.started_at, "with its time and its controls");
+            assert!(i.live_meeting().is_none());
+        }
     }
 
     #[test]
-    fn the_next_person_sees_and_sends_nothing_of_the_last() {
-        let mut i = Inner::default();
-        i.follow(person("ana", "ana"));
-        let of = |who: Option<&str>, title: &str, meeting| Known { person: who.map(String::from), ..known(title, meeting, "2026-12-19T13:00:00Z") };
-        i.known.insert("sent".into(), of(Some("ana"), "Her review", Some("m1")));
-        i.known.insert("waiting".into(), of(Some("ana"), "Her offline call", None));
-        i.known.insert("old".into(), of(None, "From before owners were kept", None));
-        i.jobs.status("sent", UploadStatus::Done, 0);
-        i.jobs.unsent("waiting", 0);
-        i.jobs.unsent("old", 0);
-        i.last = Some(("sent".into(), Instant::now()));
-        i.cards = vec![(Card::Notes { meeting_id: "m1".into(), title: Some("Her review".into()) }, Instant::now()), (Card::SignIn, Instant::now())];
-        i.take_recent(vec![meeting("m1", "2026-12-19T13:00:00Z")], &person("ana", "ana"));
-        assert_eq!(rows(&i).len(), 3);
-
-        // Signed out, then someone else in, with her last request for the list still on its way.
-        for who in ["", "bia"] {
-            i.follow(person(who, "ana"));
-            i.take_recent(vec![meeting("m1", "2026-12-19T13:00:00Z")], &person("ana", "ana"));
-            assert!(rows(&i).is_empty() && i.last.is_none(), "{who}");
+    fn the_next_person_sees_nothing_of_the_last_also_what_comes_late() {
+        let mut i = ana();
+        let notes = || Card::Notes { recording_id: "r1".into(), meeting_id: "sent".into(), title: Some("Launch review".into()) };
+        i.last = Some(("r1".into(), Instant::now()));
+        i.put(notes());
+        i.put(Card::SignIn);
+        i.put(notes());
+        assert_eq!(i.cards.len(), 2);
+        for who in [None, Some("bia".to_string())] {
+            i.follow(who);
+            // What was on its way for her.
+            i.take_recent(vec![meeting("sent", "2026-12-19T13:00:00Z")], Some("ana"));
+            i.put(notes());
+            i.put(Card::Failed { recording_id: "r2".into(), title: Some("Offline call".into()) });
+            i.put(Card::Silent { recording_id: "r3".into(), side: Silent::Both, title: None });
+            assert!(rows(&i).is_empty() && i.last.is_none());
             assert_eq!(i.cards.iter().map(|(c, _)| c).collect::<Vec<_>>(), [&Card::SignIn]);
-            assert!(i.title("sent").is_none());
-            let Inner { jobs, known, person, .. } = &mut i;
-            assert!(jobs.due(9000, |id| known[id].belongs_to(person)).is_empty(), "nothing of hers is sent as {who:?}");
         }
-        assert_eq!(i.jobs.waiting(|_| true), 2, "and nothing of hers is lost");
-
-        i.follow(person("ana", "ana"));
-        assert_eq!(rows(&i).len(), 3);
-        let Inner { jobs, known, person, .. } = &mut i;
-        assert_eq!(jobs.due(9001, |id| known[id].belongs_to(person)).len(), 3, "back, hers go on");
+        i.follow(Some("ana".into()));
+        i.take_recent(vec![meeting("sent", "2026-12-19T13:00:00Z")], Some("ana"));
+        i.put(notes());
+        assert_eq!((rows(&i).len(), i.cards.len()), (2, 2), "back, hers are there");
     }
 
     #[test]
     fn whose_a_recording_is_survives_a_restart() {
-        let p = |metadata| recordem_desktop::Pending { recording_id: "r".into(), window: Window::default(), started_at: String::new(), ended_at: None, needs_token: true, metadata };
-        let hers = left_behind(&p(serde_json::json!({ "title": "T", "person": "ana" })));
-        assert!(hers.belongs_to(&person("ana", "bia")) && !hers.belongs_to(&person("bia", "bia")) && !hers.belongs_to(&person("", "ana")));
-        let old = left_behind(&p(serde_json::json!({ "title": "T" })));
-        assert!(old.belongs_to(&person("ana", "ana")) && !old.belongs_to(&person("bia", "ana")));
+        let p = |owner: Option<&str>| recordem_desktop::Pending { recording_id: "r".into(), window: Window::default(), started_at: String::new(), ended_at: None, owner: owner.map(String::from), needs_token: true, metadata: serde_json::json!({ "title": "T" }) };
+        assert_eq!(left_behind(&p(Some("ana"))).owner.as_deref(), Some("ana"));
+        assert_eq!(left_behind(&p(None)).owner, None);
     }
 
     #[test]

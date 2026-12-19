@@ -33,6 +33,8 @@ pub struct Config {
     pub share_reader_dumps: bool,
     /// The person on this computer, when the call app doesn't say (participants.rs).
     pub account: String,
+    /// Who is signed in to the host ("" = nobody); None for a host without that notion.
+    pub owner: Option<String>,
     /// Watch for calls.
     pub detect: bool,
 }
@@ -55,6 +57,7 @@ impl Default for Config {
             keep_audio: false,
             share_reader_dumps: false,
             account: String::new(),
+            owner: None,
             detect: true,
         }
     }
@@ -105,6 +108,9 @@ pub fn apply(s: &Settings) {
     }
     if let Some(v) = &s.self_name {
         c.account = v.clone();
+    }
+    if let Some(v) = &s.owner {
+        c.owner = Some(v.clone());
     }
     if let Some(v) = s.detect {
         c.detect = v;

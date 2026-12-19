@@ -62,3 +62,6 @@ uuid = { version = "1", features = ["v4", "serde"] }
 chrono = { version = "0.4", features = ["serde"] }
 anyhow = "1"
 dirs = "6"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["net"] }

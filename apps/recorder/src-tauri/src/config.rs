@@ -72,9 +72,10 @@ pub struct Config {
     /// The interface's language: "en", "pt", "es"; empty = the system's.
     #[serde(default)]
     pub ui_language: String,
-    /// Who was signed in when recordings began to keep whose they are: the older ones are theirs.
+    /// Who was signed in as the version that keeps whose a recording is first opened: the older ones are theirs, once the
+    /// engine wrote it down (then, and when nobody was, it is ""). None: that version hasn't opened yet.
     #[serde(default)]
-    pub first_person: String,
+    pub older_are: Option<String>,
     #[serde(default)]
     pub dictation: Dictation,
 }
@@ -201,6 +202,22 @@ impl Config {
     }
 }
 
+/// At every start, before anyone can sign in: who the recordings without an owner belong to is decided the first time,
+/// and never guessed from who signs in later.
+pub fn note_older() {
+    if load().older_are.is_none()
+        && let Err(e) = update(decide_older)
+    {
+        eprintln!("settings not saved: {e}");
+    }
+}
+
+fn decide_older(c: &mut Config) {
+    if c.older_are.is_none() {
+        c.older_are = Some(c.person().unwrap_or_default());
+    }
+}
+
 /// Changes the settings. The tokens renew on their own while the window saves what was clicked: one change at a time,
 /// each on top of the last, or a renewed token would be lost and the person signed out.
 pub fn update(f: impl FnOnce(&mut Config)) -> anyhow::Result<Config> {
@@ -250,6 +267,18 @@ mod tests {
         assert_ne!(at("https://a", token("bia", "w", 1)).person(), ana);
         assert_ne!(at("https://a", token("ana", "other", 1)).person(), ana);
         assert_ne!(at("https://b", token("ana", "w", 1)).person(), ana);
+        // Updated while she was signed in: the older recordings are hers, whoever comes next. Updated signed out: nobody's.
+        let mut c = at("https://a", token("ana", "w", 1));
+        decide_older(&mut c);
+        c.access_token = token("bia", "w", 1);
+        decide_older(&mut c);
+        assert_eq!(c.older_are, ana);
+        let mut c = at("https://a", String::new());
+        c.refresh_token.clear();
+        decide_older(&mut c);
+        (c.refresh_token, c.access_token) = ("r".into(), token("bia", "w", 1));
+        decide_older(&mut c);
+        assert_eq!(c.older_are.as_deref(), Some(""));
         let mut out = at("https://a", token("ana", "w", 1));
         crate::oauth::forget(&mut out);
         assert_eq!(out.person(), None);

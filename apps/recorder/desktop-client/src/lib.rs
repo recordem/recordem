@@ -162,6 +162,12 @@ impl Client {
         self.call("setUploadToken", json!({ "recordingId": recording_id, "uploadToken": upload_token })).map(drop)
     }
 
+    /// Gives recordings without an owner to `owner`, who has to be the one signed in (`Settings::owner`). They then wait
+    /// for a token of theirs.
+    pub fn claim_recordings(&self, recording_ids: &[String], owner: &str) -> Result<(), Error> {
+        self.call("claimRecordings", json!({ "recordingIds": recording_ids, "owner": owner })).map(drop)
+    }
+
     /// A window to record with no call (in person): returns its id.
     pub fn prepare_desktop_audio_recording(&self) -> Result<String, Error> {
         let r: Value = self.call("prepareDesktopAudioRecording", json!({}))?;
