@@ -3,12 +3,13 @@
 import { oauthProviderAuthServerMetadata, oauthProviderOpenIdConfigMetadata } from "@better-auth/oauth-provider";
 import { SCOPES } from "@recordem/contract";
 import { Hono, type Context } from "hono";
+import { translator, type Key } from "@recordem/i18n";
 import { cors } from "hono/cors";
 import { AUTH_URL, auth, pool } from "./auth";
 import { ensureFirstParty } from "./first-party";
 import { INTERNAL_PORT, internal } from "./internal";
 import { ensureMachineTables } from "./machine";
-import { page } from "./page";
+import { esc, FONT, localeOf, page, rich } from "./page";
 
 const app = new Hono();
 
@@ -23,6 +24,10 @@ app.get("/.well-known/oauth-authorization-server", (c) => oauthProviderAuthServe
 app.get("/.well-known/oauth-authorization-server/api/auth", (c) => oauthProviderAuthServerMetadata(auth)(c.req.raw));
 app.get("/.well-known/openid-configuration/api/auth", (c) => oauthProviderOpenIdConfigMetadata(auth)(c.req.raw));
 app.get("/healthz", (c) => c.text("ok"));
+app.get("/font.woff2", () => new Response(FONT, { headers: { "content-type": "font/woff2", "cache-control": "public, max-age=31536000" } }));
+
+const lang = (c: Context) => localeOf({ cookie: c.req.header("cookie"), accept: c.req.header("accept-language") });
+const field = (label: string, input: string) => `<div class="field"><label for="${input.match(/name="(\w+)"/)![1]}">${label}</label><input class="input" id="${input.match(/name="(\w+)"/)![1]}" ${input}></div>`;
 
 /** Calls a better-auth endpoint as the browser would (its cookies), and passes back the cookies it sets. */
 async function call(c: Context, path: string, body: unknown) {
@@ -40,7 +45,7 @@ async function call(c: Context, path: string, body: unknown) {
 const next = (c: Context, r: { ok: boolean; data: Record<string, any> }, back: string) =>
   r.ok && typeof r.data.url === "string" ? c.redirect(r.data.url)
   : r.ok ? c.redirect(back)
-  : c.redirect(`${back}${back.includes("?") ? "&" : "?"}error=${encodeURIComponent(r.data.message ?? r.data.error_description ?? "failed")}`);
+  : c.redirect(`${back}${back.includes("?") ? "&" : "?"}error=${encodeURIComponent(r.data.code ?? "failed")}`);
 
 /** The flow's signed query, as it came. Without the `error` added by `next`: it isn't signed, and a retry would be refused. */
 const query = (c: Context) => new URL(c.req.url).search.slice(1).split("&").filter((p) => !p.startsWith("error=")).join("&");
@@ -57,14 +62,14 @@ async function liveQuery(c: Context) {
 }
 
 app.get("/sign-in", (c) => {
-  const q = query(c);
-  return c.html(page("Sign in", `
+  const q = query(c), l = lang(c), { t } = translator(l);
+  return c.html(page(l, "sign_in", `
     <form method="post" action="/sign-in?${q}">
-      <label>Email <input name="email" type="email" required autofocus autocomplete="email"></label>
-      <label>Password <input name="password" type="password" required minlength="8" autocomplete="current-password"></label>
-      <button>Sign in</button>
+      ${field(t("email"), 'name="email" type="email" required autofocus autocomplete="email"')}
+      ${field(t("password"), 'name="password" type="password" required minlength="8" autocomplete="current-password"')}
+      <button class="btn btn-primary">${t("sign_in")}</button>
     </form>
-    <p class="muted small" style="margin-top:16px">New to Recordem? <a href="/sign-up?${q}">Create an account</a></p>`, c.req.query("error")));
+    <p class="t2 after">${t("new_here")} <a href="/sign-up?${q}">${t("create_account")}</a></p>`, c.req.query("error")));
 });
 
 app.post("/sign-in", async (c) => {
@@ -75,15 +80,15 @@ app.post("/sign-in", async (c) => {
 });
 
 app.get("/sign-up", (c) => {
-  const q = query(c);
-  return c.html(page("Create an account", `
+  const q = query(c), l = lang(c), { t } = translator(l);
+  return c.html(page(l, "create_account", `
     <form method="post" action="/sign-up?${q}">
-      <label>Name <input name="name" autofocus autocomplete="name"></label>
-      <label>Email <input name="email" type="email" required autocomplete="email"></label>
-      <label>Password <input name="password" type="password" required minlength="8" autocomplete="new-password"></label>
-      <button>Create account</button>
+      ${field(t("name"), 'name="name" autofocus autocomplete="name"')}
+      ${field(t("email"), 'name="email" type="email" required autocomplete="email"')}
+      ${field(t("password"), 'name="password" type="password" required minlength="8" autocomplete="new-password"')}
+      <button class="btn btn-primary">${t("create_account_button")}</button>
     </form>
-    <p class="muted small" style="margin-top:16px">Already have an account? <a href="/sign-in?${q}">Sign in</a></p>`, c.req.query("error")));
+    <p class="t2 after">${t("have_account")} <a href="/sign-in?${q}">${t("sign_in")}</a></p>`, c.req.query("error")));
 });
 
 app.post("/sign-up", async (c) => {
@@ -103,10 +108,11 @@ app.get("/sign-out", async (c) => {
 
 app.get("/select-workspace", async (c) => {
   const orgs = (await auth.api.listOrganizations({ headers: c.req.raw.headers })) ?? [];
-  return c.html(page("Pick a workspace", `
+  const l = lang(c);
+  return c.html(page(l, "pick_workspace", `
     <form method="post" action="/select-workspace?${query(c)}">
-      ${orgs.map((o: { id: string; name: string }, i: number) => `<label class="row"><input type="radio" name="workspace" value="${o.id}" ${i ? "" : "checked"}> ${esc(o.name)}</label>`).join("")}
-      <button>Continue</button>
+      <div class="group">${orgs.map((o: { id: string; name: string }, i: number) => `<label class="pick"><input type="radio" name="workspace" value="${o.id}" ${i ? "" : "checked"}> ${esc(o.name)}</label>`).join("")}</div>
+      <button class="btn btn-primary">${translator(l).t("continue")}</button>
     </form>`, c.req.query("error")));
 });
 
@@ -118,23 +124,25 @@ app.post("/select-workspace", async (c) => {
 });
 
 /** What each scope lets an app do, in its user's words. `openid` and `profile` read as one line. */
-const CONSENT: Record<string, string> = {
-  profile: "Know your name and email",
-  "meetings:read": "See your meetings and recordings",
-  "meetings:write": "Rename, edit and record meetings",
-  "transcripts:read": "Read transcripts and notes",
-  "audio:read": "Download the audio of recordings",
-  "calendars:read": "See your connected calendars",
-  "claims:write": "Link meetings to its own records",
-  "webhooks:manage": "Get notified when meetings change",
-  "credentials:manage": "Create and revoke the workspace's keys",
-  offline_access: "Stay signed in until you sign out",
+const CONSENT: Record<string, Key> = {
+  profile: "can_profile",
+  "meetings:read": "can_meetings_read",
+  "meetings:write": "can_meetings_write",
+  "meetings:share": "can_share",
+  "transcripts:read": "can_transcripts",
+  "audio:read": "can_audio",
+  "calendars:read": "can_calendars",
+  "claims:write": "can_claims",
+  "webhooks:manage": "can_webhooks",
+  "credentials:manage": "can_credentials",
+  offline_access: "can_offline",
 };
 
 app.get("/consent", async (c) => {
+  const l = lang(c), { t } = translator(l);
   const asked = new Set((c.req.query("scope") ?? "").split(" ").filter(Boolean));
   if (asked.has("openid")) asked.add("profile");
-  const lines = Object.keys(CONSENT).filter((s) => asked.delete(s)).map((s) => CONSENT[s]!);
+  const lines = Object.keys(CONSENT).filter((s) => asked.delete(s)).map((s) => t(CONSENT[s]!));
   lines.push(...[...asked].filter((s) => s !== "openid"));   // a scope this page has no words for: as it is
   // The name the client registered with (e.g. "Recordem CLI"), not its id; who is signing in, and to which workspace.
   const id = c.req.query("client_id");
@@ -143,23 +151,22 @@ app.get("/consent", async (c) => {
   const ws = s?.session.activeOrganizationId
     ? ((await auth.api.listOrganizations({ headers: c.req.raw.headers })) ?? []).find((o: { id: string }) => o.id === s.session.activeOrganizationId)?.name
     : undefined;
-  return c.html(page("Allow access", `
-    <p class="lead"><b>${esc(name || "An app")}</b> wants to use your Recordem account${ws ? ` in <b>${esc(ws)}</b>` : ""}.</p>
-    ${s ? `<p class="muted small">Signed in as ${esc(s.user.email)}</p>` : ""}
-    <p class="muted">It will be able to:</p>
-    <ul class="perms">${lines.map((l) => `<li>${esc(l)}</li>`).join("")}</ul>
-    <form method="post" action="/consent?${query(c)}" class="buttons">
-      <button name="accept" value="no" class="ghost">Deny</button><button name="accept" value="yes">Allow</button>
+  const app = name || t("consent_an_app");
+  return c.html(page(l, "allow_access", `
+    <p>${ws ? rich(l, "consent_wants_in", { app, workspace: ws }) : rich(l, "consent_wants", { app })}</p>
+    ${s ? `<p class="t2 sm">${rich(l, "consent_as", { email: s.user.email })}</p>` : ""}
+    <p class="t2" style="margin-top:20px">${t("consent_able")}</p>
+    <ul class="perms">${lines.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
+    <form method="post" action="/consent?${query(c)}" class="two">
+      <button class="btn" name="accept" value="no">${t("deny")}</button><button class="btn btn-primary" name="accept" value="yes">${t("allow")}</button>
     </form>
-    <p class="muted small">Only allow apps you trust.</p>`, c.req.query("error")));
+    <p class="t2 sm after">${t("consent_trust")}</p>`, c.req.query("error")));
 });
 
 app.post("/consent", async (c) => {
   const f = await c.req.parseBody();
   return next(c, await call(c, "/oauth2/consent", { accept: f.accept === "yes", oauth_query: query(c) }), `/consent?${query(c)}`);
 });
-
-const esc = (s: string) => s.replace(/[&<>"]/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[ch]!);
 
 await ensureMachineTables();
 await ensureFirstParty(pool, { id: "recordem-web", name: "Recordem", type: "web", redirectUris: ORIGINS.map((o) => `${o}/callback`) });

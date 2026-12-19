@@ -2,7 +2,7 @@
 import { createRoute, z } from "@hono/zod-openapi";
 import {
   ApiKey, ContextRequest, CreateApiKey, CreatedApiKey, CreatedMachineClient, CreatedRecording, CreatedWebhook, CreateMachineClient, CreateRecording, CreateWebhook, MachineClient, ReportFailure, ErrorBody, FinalTranscript, LiveAck, LiveBatch, Match, Me, Meeting, MeetingDetail, NameSpeaker, Notes, Page,
-  ReaderProfiles, Recording, SearchHit, StreamEvent, Transcript, Track, TrackUrl, UpdateMeeting, MoveRecording, WebhookEndpoint,
+  ReaderProfiles, Recording, SearchHit, StreamEvent, Transcript, Track, TrackUrl, UpdateMeeting, MoveRecording, PutShare, Share, Shared, WebhookEndpoint,
 } from "./schemas";
 import type { Scope } from "./scopes";
 
@@ -126,6 +126,36 @@ export const getNotes = createRoute({
 
 const trackParams = z.object({ id: z.string().uuid(), kind: z.enum(["mix", "mic_hq"]) });
 const audio = { "audio/mp4": { schema: z.string().openapi({ format: "binary" }) }, "audio/ogg": { schema: z.string().openapi({ format: "binary" }) }, "audio/flac": { schema: z.string().openapi({ format: "binary" }) } };
+
+export const getShare = createRoute({
+  method: "get", path: "/v1/recordings/{id}/share", operationId: "getShare", tags: ["sharing"],
+  summary: "A recording's link, when it has one", ...needs("meetings:read"),
+  description: "Only for who recorded it. Not found when it isn't shared.",
+  request: { params: id },
+  responses: { 200: json(Share, "The link"), ...errors, ...notFound },
+});
+
+export const putShare = createRoute({
+  method: "put", path: "/v1/recordings/{id}/share", operationId: "putShare", tags: ["sharing"],
+  summary: "Share a recording's notes by link", ...needs("meetings:share"),
+  description: "Only who recorded it, once its notes are ready. Anyone with the link reads the notes, and the transcript when asked for, without an account; never the audio. Called again, it keeps the same link and changes what it shows.",
+  request: { params: id, ...body(PutShare) },
+  responses: { 200: json(Share, "The link"), ...errors, ...notFound, 409: json(ErrorBody, "There are no notes yet") },
+});
+
+export const deleteShare = createRoute({
+  method: "delete", path: "/v1/recordings/{id}/share", operationId: "deleteShare", tags: ["sharing"],
+  summary: "Turn a recording's link off", description: "It stops working at once. Shared again, the recording gets another link.", ...needs("meetings:share"),
+  request: { params: id },
+  responses: { 204: { description: "Off" }, ...errors, ...notFound },
+});
+
+export const getShared = createRoute({
+  method: "get", path: "/v1/shared/{token}", operationId: "getShared", tags: ["sharing"],
+  summary: "What a link shows", description: "Public: the link is the permission.", "x-public": true,
+  request: { params: z.object({ token: z.string().regex(/^[\w-]{20,64}$/) }) },
+  responses: { 200: json(Shared, "The shared notes"), 400: json(ErrorBody, "Not a link's token"), 404: json(ErrorBody, "No such link, or it was turned off") },
+});
 
 export const putTrack = createRoute({
   method: "put", path: "/v1/recordings/{id}/tracks/{kind}", operationId: "putTrack", tags: ["recorder"],

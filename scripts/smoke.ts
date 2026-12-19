@@ -31,7 +31,7 @@ step("register public client", reg.ok, reg.ok ? client.client_id : client);
 const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
 const challenge = b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
 const q = new URLSearchParams({ response_type: "code", client_id: client.client_id, redirect_uri: REDIRECT, state: "s1",
-  scope: "openid profile offline_access meetings:read meetings:write transcripts:read audio:read webhooks:manage", code_challenge: challenge, code_challenge_method: "S256", resource: API });
+  scope: "openid profile offline_access meetings:read meetings:write meetings:share transcripts:read audio:read webhooks:manage", code_challenge: challenge, code_challenge_method: "S256", resource: API });
 let res = await go(`${AUTH}/api/auth/oauth2/authorize?${q}`);
 let loc = res.headers.get("location") ?? "";
 step("authorize redirects to sign-in", loc.includes("/sign-in"), loc.slice(0, 80));
@@ -162,6 +162,33 @@ r = await call("GET", `/v1/meetings/${rec.meeting_id}`);
 const m = await r.json() as { call_key: string; ends_at: string | null; recordings: { transcript: string; tracks: unknown[] }[] };
 step("meeting with its recording", m.call_key === "meet:abc-defg-hij" && !!m.ends_at && m.recordings[0]?.transcript === "final" && m.recordings[0].tracks.length === 1, m);
 
+r = await call("GET", "/v1/meetings");
+const who = ((await r.json()) as { items: { id: string; people: string[] }[] }).items.find((x) => x.id === rec.meeting_id)?.people ?? [];
+step("the list says who else was in the call, never who recorded it", who.includes("Ana Souza") && !who.includes("Bruno Lima"), who);
+
+// sharing: off until asked for, public by its link only, gone when turned off
+{
+  const share = `/v1/recordings/${recId}/share`;
+  step("not shared until asked for", (await call("GET", share)).status === 404);
+  for (let i = 0; i < 100 && !(await call("GET", `/v1/recordings/${recId}/notes`)).ok; i++) await Bun.sleep(100);
+  r = await call("PUT", share, {});
+  const s = await r.json() as { token: string; transcript: boolean };
+  step("share the notes", r.ok && s.token.length >= 32 && !s.transcript);
+  const open = () => fetch(`${API}/v1/shared/${s.token}`);
+  let p = await open();
+  let seen = await p.json() as Record<string, unknown>;
+  step("anyone with the link reads the notes, not the transcript", p.ok && !!(seen.notes as { summary: string }).summary && seen.transcript === null);
+  step("the link shows nothing else", Object.keys(seen).sort().join() === "ends_at,notes,starts_at,title,transcript" && !JSON.stringify(seen).includes(recId) && p.headers.get("cache-control") === "private, no-store");
+  r = await call("PUT", share, { transcript: true });
+  step("with the transcript: the same link", (await r.json() as { token: string }).token === s.token);
+  seen = await (await open()).json() as Record<string, unknown>;
+  step("it shows the lines and whose they are", (seen.transcript as { lines: unknown[] }).lines.length === 2);
+  step("a token that isn't one → 400 or 404", [400, 404].includes((await fetch(`${API}/v1/shared/${"x".repeat(32)}`)).status));
+  step("only its exact address is public", (await fetch(`${API}/v1/shared/${s.token}/..%2f..%2fmeetings`)).status !== 200);
+  step("turn it off", (await call("DELETE", share)).status === 204 && (await open()).status === 404);
+  step("shared again: another link", (await (await call("PUT", share, {})).json() as { token: string }).token !== s.token);
+}
+
 // moving: a second recording of the same meeting goes to a meeting of its own; the first meeting keeps the other one
 const rec2 = crypto.randomUUID();
 await call("POST", "/v1/recordings", { id: rec2, meeting_id: rec.meeting_id, started_at: new Date().toISOString() });
@@ -196,6 +223,7 @@ step("other workspace: list is empty", ((await (await fetch(`${API}/v1/meetings`
 const steal = await fetch(`${API}/v1/recordings`, { method: "POST", headers: { ...other.headers, "content-type": "application/json" },
   body: JSON.stringify({ id: recId, started_at: startedAt }) });
 step("other workspace: can't take the recording id", steal.status === 403);
+step("other workspace: can't share it", (await fetch(`${API}/v1/recordings/${recId}/share`, { method: "PUT", headers: { ...other.headers, "content-type": "application/json" }, body: "{}" })).status === 404);
 step("other workspace: can't delete it", (await fetch(`${API}/v1/recordings/${recId}`, { method: "DELETE", ...other })).status === 404);
 
 // 9. the owner deletes the whole meeting: recordings, transcript and audio go with it

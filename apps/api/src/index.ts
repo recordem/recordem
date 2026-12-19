@@ -9,8 +9,9 @@ import { authenticate, requireScopes, type Env } from "./auth";
 import { mountCredentials } from "./credentials";
 import { healthz } from "./health";
 import { serveProfiles } from "./profiles";
-import { liveMeetings, mount } from "./recordings";
+import { liveMeetings, meetingPeople, mount } from "./recordings";
 import { mountSearch } from "./search";
+import { mountShares } from "./shares";
 import { mountWebhooks } from "./webhooks";
 import { files } from "./storage";
 import { meetingView } from "./views";
@@ -34,10 +35,11 @@ app.get("/files/*", (c) => files(c.req.raw));
 app.get("/v1/openapi.json", (c) => c.json(document(AUTH_URL, API_URL)));
 app.get(routes.readerProfiles.path, (c) => serveProfiles(c.req.raw));
 // Public routes (the contract marks them `x-public`) take no token; every other /v1 route does.
-const PUBLIC = new Set(["/v1/openapi.json", ...Object.values(routes).filter((r) => "x-public" in r).map((r) => r.path)]);
-app.use("/v1/*", async (c, next) => (PUBLIC.has(c.req.path) ? next() : authenticate({ authUrl: AUTH_URL, audience: AUDIENCES })(c, next)));
+const PUBLIC = ["/v1/openapi.json", ...Object.values(routes).filter((r) => "x-public" in r).map((r) => r.path)]
+  .map((p) => new RegExp(`^${p.replace(/[.]/g, "\\.").replace(/{\w+}/g, "[\\w-]+")}$`));
+app.use("/v1/*", async (c, next) => (PUBLIC.some((p) => p.test(c.req.path)) ? next() : authenticate({ authUrl: AUTH_URL, audience: AUDIENCES })(c, next)));
 // Each route requires the scopes the contract declares for it (per method: GET and PUT of a track differ).
-for (const r of Object.values(routes).filter((r) => !("x-public" in r))) app.on(r.method.toUpperCase(), r.path.replace(/{(\w+)}/g, ":$1"), requireScopes(r["x-scopes"], r["x-upload"]));
+for (const r of Object.values(routes)) if ("x-scopes" in r) app.on(r.method.toUpperCase(), r.path.replace(/{(\w+)}/g, ":$1"), requireScopes(r["x-scopes"], r["x-upload"]));
 
 app.openapi(routes.getMe, (c) => {
   const a = c.get("actor");
@@ -57,15 +59,17 @@ app.openapi(routes.listMeetings, async (c) => {
     .orderBy(desc(meetings.startsAt), desc(meetings.id)).limit(limit + 1);
   const page = rows.slice(0, limit);
   const last = page.at(-1);
-  const live = await liveMeetings(db, page.map((m) => m.id));
+  const ids = page.map((m) => m.id);
+  const [live, people] = await Promise.all([liveMeetings(db, ids), meetingPeople(db, ids)]);
   return c.json({
-    items: page.map((m) => meetingView(m, live)),
+    items: page.map((m) => meetingView(m, live, people)),
     next: rows.length > limit && last ? `${last.startsAt.toISOString()}|${last.id}` : null,
   }, 200);
 });
 
 mount(app, db);
 mountSearch(app, db);
+mountShares(app, db);
 mountWebhooks(app, db);
 mountCredentials(app);
 

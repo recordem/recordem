@@ -47,10 +47,14 @@ export const operationsOf = (call: Call) => ({
     create: (body: Schemas["CreateRecording"]) => call<Schemas["CreatedRecording"]>("POST", `/v1/recordings`, "json", undefined, body),
     /** Delete a recording. Only who recorded it. Its transcript and audio go with it; a meeting left empty is removed too. */
     delete: (id: string) => call<void>("DELETE", `/v1/recordings/${encodeURIComponent(id)}`, "none"),
+    /** Turn a recording's link off. It stops working at once. Shared again, the recording gets another link. */
+    deleteShare: (id: string) => call<void>("DELETE", `/v1/recordings/${encodeURIComponent(id)}/share`, "none"),
     /** A recording. An upload token reads its own recording. */
     get: (id: string) => call<Schemas["Recording"]>("GET", `/v1/recordings/${encodeURIComponent(id)}`, "json"),
     /** A recording's notes: summary, action items, topics. Written by a language model from the final transcript, which also names voices it can tell from what was said (`source: llm`). Not found until they are ready (event `notes.ready`), nor when the server has no language model configured. */
     getNotes: (id: string) => call<Schemas["Notes"]>("GET", `/v1/recordings/${encodeURIComponent(id)}/notes`, "json"),
+    /** A recording's link, when it has one. Only for who recorded it. Not found when it isn't shared. */
+    getShare: (id: string) => call<Schemas["Share"]>("GET", `/v1/recordings/${encodeURIComponent(id)}/share`, "json"),
     /** Download an audio track. Redirects to a short-lived URL, or serves the bytes. */
     getTrack: (id: string, kind: "mix" | "mic_hq") => call<Blob>("GET", `/v1/recordings/${encodeURIComponent(id)}/tracks/${encodeURIComponent(kind)}`, "blob"),
     /** A short-lived URL for a track. For players that can't send a token (an <audio> element). */
@@ -63,6 +67,8 @@ export const operationsOf = (call: Call) => ({
     nameSpeaker: (id: string, body: Schemas["NameSpeaker"]) => call<Schemas["Transcript"]>("PATCH", `/v1/recordings/${encodeURIComponent(id)}/transcript/speakers`, "json", undefined, body),
     /** Send what the call app's window looked like when its reader broke. Sent only when the person allows it: the last good snapshot of the call's stage and the one that broke (`<t_ms>-good.json.gz`, `<t_ms>-bad.json.gz`), so the reader profile can be fixed. Gzipped JSON, 4 MB at most, 6 per recording. */
     putReaderDump: (id: string, name: string, data: Blob | ArrayBuffer | Uint8Array, type: "application/gzip" = "application/gzip") => call<void>("PUT", `/v1/recordings/${encodeURIComponent(id)}/reader-dumps/${encodeURIComponent(name)}`, "none", undefined, data, type),
+    /** Share a recording's notes by link. Only who recorded it, once its notes are ready. Anyone with the link reads the notes, and the transcript when asked for, without an account; never the audio. Called again, it keeps the same link and changes what it shows. */
+    putShare: (id: string, body: Schemas["PutShare"]) => call<Schemas["Share"]>("PUT", `/v1/recordings/${encodeURIComponent(id)}/share`, "json", undefined, body),
     /** Upload an audio track. `mix`: both channels for playback (AAC). `mic_hq`: the recorder's own microphone at 48 kHz (Opus or FLAC). */
     putTrack: (id: string, kind: "mix" | "mic_hq", data: Blob | ArrayBuffer | Uint8Array, type: "audio/mp4" | "audio/ogg" | "audio/flac" = "audio/mp4") => call<Schemas["Track"]>("PUT", `/v1/recordings/${encodeURIComponent(id)}/tracks/${encodeURIComponent(kind)}`, "json", undefined, data, type),
     /** Deliver the final transcript. Replaces the live draft and ends the recording. */
@@ -74,6 +80,8 @@ export const operationsOf = (call: Call) => ({
   },
   /** Find what was said or noted, and meetings by title or by who was in them. Full-text search over the workspace's meeting notes, transcripts (live and final), meeting titles and attendees, best match first: titles, then notes, then transcript lines, then attendees. Words match whole, in any language, case-insensitive; accents count ("reunião" ≠ "reuniao"). A transcript (or a recording's notes) matches when it has every word; within it, each line (or part of the notes) with any of them is a hit, those with all of them first. Hits are lines and parts, not meetings: several can come from one meeting. */
   search: (query: NonNullable<operations["search"]["parameters"]["query"]>) => call<operations["search"]["responses"][200]["content"]["application/json"]>("GET", `/v1/search`, "json", query),
+  /** What a link shows. Public: the link is the permission. */
+  shared: (token: string) => call<Schemas["Shared"]>("GET", `/v1/shared/${encodeURIComponent(token)}`, "json"),
   webhooks: {
     /** Send the workspace's events to a URL. The same events as /v1/stream, POSTed one by one, signed, retried with backoff for 3 days. */
     create: (body: Schemas["CreateWebhook"]) => call<Schemas["CreatedWebhook"]>("POST", `/v1/webhooks`, "json", undefined, body),

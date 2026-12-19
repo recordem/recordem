@@ -218,6 +218,7 @@ export const pt: Record<Key, string> = {
   can_profile: "Saber seu nome e e-mail",
   can_meetings_read: "Ver suas reuniões e gravações",
   can_meetings_write: "Renomear, editar e gravar reuniões",
+  can_share: "Compartilhar reuniões por link",
   can_transcripts: "Ler transcrições e notas",
   can_audio: "Baixar o áudio das gravações",
   can_calendars: "Ver suas agendas conectadas",

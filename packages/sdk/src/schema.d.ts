@@ -173,6 +173,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/recordings/{id}/share": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A recording's link, when it has one
+         * @description Only for who recorded it. Not found when it isn't shared.
+         */
+        get: operations["getShare"];
+        /**
+         * Share a recording's notes by link
+         * @description Only who recorded it, once its notes are ready. Anyone with the link reads the notes, and the transcript when asked for, without an account; never the audio. Called again, it keeps the same link and changes what it shows.
+         */
+        put: operations["putShare"];
+        post?: never;
+        /**
+         * Turn a recording's link off
+         * @description It stops working at once. Shared again, the recording gets another link.
+         */
+        delete: operations["deleteShare"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/webhooks/{id}": {
         parameters: {
             query?: never;
@@ -222,6 +250,26 @@ export interface paths {
          * @description Written by a language model from the final transcript, which also names voices it can tell from what was said (`source: llm`). Not found until they are ready (event `notes.ready`), nor when the server has no language model configured.
          */
         get: operations["getNotes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/shared/{token}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * What a link shows
+         * @description Public: the link is the permission.
+         */
+        get: operations["getShared"];
         put?: never;
         post?: never;
         delete?: never;
@@ -798,6 +846,8 @@ export interface components {
             ends_at: string | null;
             /** @description It is being recorded now */
             live: boolean;
+            /** @description Who else was in it, by name: everyone the call app listed and every voice with a name, without whoever recorded it */
+            people: string[];
             /** Format: date-time */
             created_at: string;
         };
@@ -823,6 +873,46 @@ export interface components {
             title: string;
             /** @description Facts, decisions and open questions, in the order discussed */
             points: string[];
+        };
+        Share: {
+            /** Format: uuid */
+            recording_id: string;
+            /** @description What the link carries; whoever has it can read what is shared (getShared) */
+            token: string;
+            /** @description The transcript is shown too, not only the notes */
+            transcript: boolean;
+            /** Format: date-time */
+            created_at: string;
+        };
+        Shared: {
+            title: string | null;
+            /** Format: date-time */
+            starts_at: string;
+            /** Format: date-time */
+            ends_at: string | null;
+            notes: {
+                summary: string;
+                action_items: components["schemas"]["ActionItem"][];
+                topics: components["schemas"]["Topic"][];
+                /** @description What they are written in: the transcript's language */
+                language: string | null;
+            };
+            /** @description null when only the notes are shared */
+            transcript: {
+                /** @description Whose voices they are, in the order they first spoke */
+                people: {
+                    key: string;
+                    /** @description null: a voice nobody named */
+                    name: string | null;
+                }[];
+                lines: {
+                    start_ms: number;
+                    end_ms: number;
+                    /** @description `key` in people */
+                    person: string;
+                    text: string;
+                }[];
+            } | null;
         };
         TrackUrl: {
             /**
@@ -881,6 +971,13 @@ export interface components {
             label: string;
             /** @description null or empty: the voice goes back to unnamed */
             name: string | null;
+        };
+        PutShare: {
+            /**
+             * @description Show the transcript too; default only the notes
+             * @default false
+             */
+            transcript: boolean;
         };
         FinalTranscript: {
             /** Format: date-time */
@@ -1631,6 +1728,164 @@ export interface operations {
             };
         };
     };
+    getShare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The link */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Share"];
+                };
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Token lacks a required scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not found in this workspace */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    putShare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutShare"];
+            };
+        };
+        responses: {
+            /** @description The link */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Share"];
+                };
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Token lacks a required scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not found in this workspace */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description There are no notes yet */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteShare: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Off */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Token lacks a required scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not found in this workspace */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     deleteWebhook: {
         parameters: {
             query?: never;
@@ -1755,6 +2010,46 @@ export interface operations {
                 };
             };
             /** @description Not found in this workspace */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getShared: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                token: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The shared notes */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Shared"];
+                };
+            };
+            /** @description Not a link's token */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No such link, or it was turned off */
             404: {
                 headers: {
                     [name: string]: unknown;

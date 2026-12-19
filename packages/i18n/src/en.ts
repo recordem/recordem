@@ -217,6 +217,7 @@ export const en = {
   can_profile: "Know your name and email",
   can_meetings_read: "See your meetings and recordings",
   can_meetings_write: "Rename, edit and record meetings",
+  can_share: "Share meetings by link",
   can_transcripts: "Read transcripts and notes",
   can_audio: "Download the audio of recordings",
   can_calendars: "See your connected calendars",
