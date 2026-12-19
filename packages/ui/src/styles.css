@@ -1,0 +1,7 @@
+@import "@fontsource-variable/instrument-sans";
+@import "@fontsource/jetbrains-mono/400.css";
+@import "./tokens.css";
+@import "./components.css";
+
+/* The package's name for the family; the tokens say "Instrument Sans", which the Mac app bundles under that name. */
+:root { --font-sans: "Instrument Sans Variable", "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
