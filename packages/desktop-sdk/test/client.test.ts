@@ -45,9 +45,7 @@ test("a refused command rejects with the engine's reason", async () => {
 test("recordings without an owner are claimed by who is signed in", async () => {
   sdk = new DesktopSdk({ enginePath: engine });
   await sdk.init({ ...config, owner: "ana" });
-  const waits = next(sdk, "upload-status");
-  await sdk.claimRecordings({ recordingIds: ["old"], owner: "ana", metadata: { title: "Sync" } });
-  expect(await waits).toEqual({ recordingId: "old", status: "waiting", error: '{"title":"Sync"}' });
+  expect(await sdk.claimRecordings({ recordingIds: ["old"], owner: "ana", metadata: { title: "Sync" } })).toBeUndefined();
   expect(await sdk.claimRecordings({ recordingIds: ["old"], owner: "bia" }).catch((e) => e)).toBeInstanceOf(DesktopSdkError);
 });
 

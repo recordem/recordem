@@ -199,7 +199,8 @@ export class DesktopSdk {
 
   /**
    * Gives recordings without an owner (made before you set `owner`) to the one signed in now. They then wait for a token
-   * of theirs (`setUploadToken`). `metadata`, when given, takes the place of what they had.
+   * of theirs (`setUploadToken`). `metadata`, when given, takes the place of what they had
+   * (null clears it).
    */
   async claimRecordings(params: { recordingIds: string[]; owner: string; metadata?: unknown }): Promise<void> {
     await this.#call("claimRecordings", params);

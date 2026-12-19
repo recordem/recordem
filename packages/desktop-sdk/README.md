@@ -76,7 +76,8 @@ sent while someone else is there: its `upload-status` is `waiting` until its own
 Recordings from before you set `owner` have none (`pending()` lists them without it): ask whose they are, then
 `claimRecordings`.
 
-`RECORDEM_DESKTOP_PATH` points the SDK at an engine of your own (development), and skips the download.
+`RECORDEM_DESKTOP_PATH` points the SDK at an engine of your own (development), and skips the download. Build it from the
+same commit as the SDK: an older one answers the same protocol and version, and ignores `owner` without saying so.
 
 The same engine has a Rust client for Tauri apps: the `recordem-desktop` crate.
 

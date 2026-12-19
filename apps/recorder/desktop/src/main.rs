@@ -29,8 +29,13 @@ struct Token {
 struct Claim {
     recording_ids: Vec<String>,
     owner: String,
-    #[serde(default)]
+    /// Left out: they keep what they had. Null is a value like any other, and clears it.
+    #[serde(default, deserialize_with = "given")]
     metadata: Option<Value>,
+}
+
+fn given<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(d).map(Some)
 }
 
 #[derive(Deserialize)]
@@ -228,4 +233,17 @@ fn run_loop(rt: tokio::runtime::Runtime) {
 #[cfg(not(target_os = "macos"))]
 fn run_loop(rt: tokio::runtime::Runtime) {
     rt.block_on(std::future::pending::<()>());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_claim_tells_no_metadata_from_null() {
+        let claim = |m: &str| serde_json::from_str::<Claim>(&format!(r#"{{"recordingIds":["r"],"owner":"ana"{m}}}"#)).unwrap().metadata;
+        assert_eq!(claim(""), None, "kept");
+        assert_eq!(claim(r#","metadata":null"#), Some(Value::Null), "cleared");
+        assert_eq!(claim(r#","metadata":{"a":1}"#), Some(serde_json::json!({ "a": 1 })));
+    }
 }
