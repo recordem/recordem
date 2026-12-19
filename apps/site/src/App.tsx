@@ -7,7 +7,8 @@ import { CodeBlock, CodeTabs } from "./Code";
 import type { Content } from "./content/types";
 import { DICTATION, SHARING } from "./features";
 import { LanguageChoice, Suggestion } from "./Languages";
-import { AGENT, APP, BACKEND, DESKTOP, DOCS, DOWNLOAD, GITHUB, inRepo, LICENSES, OPENAPI, SELF_HOST } from "./links";
+import { AGENT, BACKEND, DESKTOP, DOCS, DOWNLOAD, GITHUB, inRepo, LICENSES, OPENAPI, SELF_HOST } from "./links";
+import { usePortal } from "./source";
 import { loadContent } from "./load";
 import { PATHS } from "./locales";
 import { PageContext, usePage } from "./page";
@@ -31,6 +32,7 @@ function SignInOrOpen() {
 
 function Header() {
   const { c } = usePage();
+  const portal = usePortal();
   return (
     <header className="site-in top">
       <Home />
@@ -38,7 +40,7 @@ function Header() {
         <a className="wide" href="#developers">{c.nav.developers}</a>
         <a className="wide" href="#pricing">{c.nav.pricing}</a>
         <a className="wide" href={GITHUB}>GitHub</a>
-        <a className="btn" href={APP}><SignInOrOpen /></a>
+        <a className="btn" href={portal}><SignInOrOpen /></a>
       </nav>
     </header>
   );
@@ -52,7 +54,7 @@ function Hero() {
         <h1><span>{c.headline[0]}</span>{" "}<span>{c.headline[1]}</span></h1>
         <p className="lede">{c.lede}</p>
         <div className="cta">
-          <a className="btn btn-primary btn-lg" href={DOWNLOAD}>{t("get_app")}</a>
+          <a className="btn btn-primary btn-lg" href={DOWNLOAD} data-umami-event="download">{t("get_app")}</a>
           <a className="btn btn-lg" href="#meeting">{c.seeMeeting}</a>
         </div>
         <p className="fine">{c.fine}</p>
@@ -120,7 +122,7 @@ function Pricing() {
             <p className="price">{p.price}</p>
             <p className="t2">{p.text}</p>
             <ul>{p.points.map((x) => <li key={x}><Icon name="check" />{x}</li>)}</ul>
-            <a className={`btn btn-lg${p.main ? " btn-primary" : ""}`} href={p.href}>{p.button}</a>
+            <a className={`btn btn-lg${p.main ? " btn-primary" : ""}`} href={p.href} data-umami-event={p.main ? "download" : undefined}>{p.button}</a>
           </div>
         ))}
       </div>
@@ -130,6 +132,7 @@ function Pricing() {
 
 function Footer() {
   const { c } = usePage();
+  const portal = usePortal();
   return (
     <footer className="site-in foot">
       <div><Home /><p className="t2 sm">{c.foot.line}</p></div>
@@ -137,7 +140,7 @@ function Footer() {
         <a href={GITHUB}>GitHub</a>
         <a href={DOCS}>{c.foot.docs}</a>
         <a href={LICENSES}>{c.foot.license}</a>
-        <a href={APP}><SignInOrOpen /></a>
+        <a href={portal}><SignInOrOpen /></a>
       </nav>
       <LanguageChoice />
     </footer>
@@ -147,6 +150,7 @@ function Footer() {
 export function App({ locale, content: c }: { locale: Locale; content: Content }) {
   const page = useMemo(() => ({ locale, c, t: translator(locale).t }), [locale, c]);
   const { t } = page;
+  const agents = usePortal("/agents");
   return (
     <PageContext value={page}>
       <div className="rc site">
@@ -165,7 +169,7 @@ export function App({ locale, content: c }: { locale: Locale; content: Content }
           <Block id="voices" title={c.voices.title} screen={<VoicesScreen />}><p>{c.voices.text}</p></Block>
           <Block id="agents" title={c.agents.title} screen={<AgentScreen />}>
             <p>{c.agents.text}</p>
-            <p><a href={`${APP}/agents`}>{c.agents.connect}</a></p>
+            <p><a href={agents}>{c.agents.connect}</a></p>
           </Block>
           {DICTATION && <p className="site-in also">{c.dictation}</p>}
           <Block id="meeting" title={c.sample.title} screen={<Sample />}>

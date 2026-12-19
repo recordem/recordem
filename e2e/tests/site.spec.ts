@@ -79,3 +79,10 @@ test("who browses in Portuguese is offered the page in Portuguese once, and neve
   await expect(offer).toHaveCount(0);
   await context.close();
 });
+
+test("the links to the app say which campaign or site brought the visit", async ({ page }) => {
+  await page.goto(`${SITE}/pt?utm_source=share&utm_medium=referral`);
+  await expect(page.getByRole("banner").getByRole("link", { name: "Entrar" })).toHaveAttribute("href", /\/\?utm_source=share&utm_medium=referral$/);
+  await page.goto(SITE);
+  await expect(page.getByRole("banner").getByRole("link", { name: "Sign in" })).toHaveAttribute("href", /recordem\.dev\/$/);
+});
