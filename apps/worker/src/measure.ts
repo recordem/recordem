@@ -9,7 +9,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { createHash } from "node:crypto";
 
 type Message = { type: "track" | "identify"; messageId: string; event?: string; userId: string; timestamp: string; context?: Record<string, unknown> };
-type Signup = { id: string; at: string; source: Record<string, string> | null };
+export type Signup = { id: string; at: string; source: Record<string, string> | null };
 
 const code = (id: string) => createHash("sha256").update(`recordem:${id}`).digest("hex").slice(0, 32);
 
@@ -31,28 +31,44 @@ export function messages(signups: Signup[], firsts: { event: string; id: string;
 }
 
 /** Calls that came in whole from a person's recorder: a backend's recordings (its key, its client) aren't its users'. */
-const byPerson = sql`${recordings.owner} not like 'key:%' and ${recordings.owner} is distinct from ${recordings.client}`;
+export const byPerson = sql`${recordings.owner} not like 'key:%' and ${recordings.owner} is distinct from ${recordings.client}`;
 
-export async function facts(db: Db, since: Date, signups: Signup[]) {
+export type First = { event: "first_meeting" | "first_share"; id: string; at: Date | string; seen: Date | string };
+/** Each person's first call and first share, of those that came in since then. `at`: when; `seen`: when it was all here. */
+export async function firsts(db: Db, since: Date): Promise<First[]> {
   const from = sql`${since.toISOString()}::timestamptz`;
-  const done = and(eq(transcripts.status, "final"), byPerson);
-  const first = await db.select({ id: recordings.owner, at: sql<string>`min(${recordings.startedAt})` }).from(recordings)
+  const first = await db.select({ id: recordings.owner, at: sql<string>`min(${recordings.startedAt})`, seen: sql<string>`min(${transcripts.updatedAt})` }).from(recordings)
     .innerJoin(transcripts, eq(transcripts.recordingId, recordings.id)).where(done).groupBy(recordings.owner).having(sql`min(${transcripts.updatedAt}) >= ${from}`);
   const shared = await db.select({ id: shares.createdBy, at: sql<string>`min(${shares.createdAt})` }).from(shares).groupBy(shares.createdBy).having(sql`min(${shares.createdAt}) >= ${from}`);
+  return [...first.map((f) => ({ event: "first_meeting" as const, ...f })), ...shared.map((f) => ({ event: "first_share" as const, ...f, seen: f.at }))];
+}
+
+const done = and(eq(transcripts.status, "final"), byPerson);
+
+async function facts(db: Db, since: Date, signups: Signup[]) {
+  const from = sql`${since.toISOString()}::timestamptz`;
   const day = sql<string>`(${recordings.startedAt} at time zone 'UTC')::date::text`;
   const days = await db.select({ id: recordings.owner, day, at: sql<string>`min(${recordings.startedAt})` }).from(recordings)
     .innerJoin(transcripts, eq(transcripts.recordingId, recordings.id)).where(and(done, sql`${transcripts.updatedAt} >= ${from}`)).groupBy(recordings.owner, day);
-  return messages(signups, [...first.map((f) => ({ event: "first_meeting", ...f })), ...shared.map((f) => ({ event: "first_share", ...f }))], days);
+  return messages(signups, await firsts(db, since), days);
 }
 
-type Config = { url: string; key: string; authUrl: string; authSecret: string };
+/** The identity provider's internal port: who signed up, as ids. */
+export type Auth = { authUrl: string; authSecret: string };
+type Config = Auth & { url: string; key: string };
+
+export async function signups(c: Auth, since: Date): Promise<Signup[]> {
+  const res = await fetch(`${c.authUrl}/internal/signups?since=${encodeURIComponent(since.toISOString())}`, { headers: { authorization: `Bearer ${c.authSecret}` }, signal: AbortSignal.timeout(10_000) });
+  if (!res.ok) throw new Error(`sign-ups: ${res.status}`);
+  return ((await res.json()) as { items: Signup[] }).items;
+}
+export const auth = ({ AUTH_INTERNAL_URL: authUrl = "http://localhost:39413", INTERNAL_SECRET: authSecret }: Record<string, string | undefined>): Auth | null =>
+  (authSecret ? { authUrl, authSecret } : null);
 
 /** Sends what happened in the last `days`. Throws when something doesn't answer: the next sweep covers it. */
 export async function sweep(db: Db, c: Config, days = 7) {
   const since = new Date(Date.now() - days * 86400_000);
-  const ask = await fetch(`${c.authUrl}/internal/signups?since=${encodeURIComponent(since.toISOString())}`, { headers: { authorization: `Bearer ${c.authSecret}` }, signal: AbortSignal.timeout(10_000) });
-  if (!ask.ok) throw new Error(`sign-ups: ${ask.status}`);
-  const batch = await facts(db, since, ((await ask.json()) as { items: Signup[] }).items);
+  const batch = await facts(db, since, await signups(c, since));
   for (let i = 0; i < batch.length; i += 500) {
     const res = await fetch(`${c.url.replace(/\/$/, "")}/v1/batch`, {
       method: "POST", headers: { "content-type": "application/json", authorization: `Bearer ${c.key}` },
@@ -64,6 +80,6 @@ export async function sweep(db: Db, c: Config, days = 7) {
 }
 
 export function config(env: Record<string, string | undefined>): Config | null {
-  const { MEASUREMENT_URL: url, MEASUREMENT_KEY: key, AUTH_INTERNAL_URL: authUrl = "http://localhost:39413", INTERNAL_SECRET: authSecret } = env;
-  return url && key && authSecret ? { url, key, authUrl, authSecret } : null;
+  const { MEASUREMENT_URL: url, MEASUREMENT_KEY: key } = env, a = auth(env);
+  return url && key && a ? { url, key, ...a } : null;
 }

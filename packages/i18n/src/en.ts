@@ -390,4 +390,16 @@ export const en = {
   dc_kept_out: "Leaves what you dictate out of a call being recorded.",
   today_at: "Today, {time}",
   yesterday_at: "Yesterday, {time}",
+
+  // The server's own team, told of key moments (apps/worker/src/team.ts)
+  team_joined: "🎉 New person: no. {n}",
+  team_joined_from: "🎉 New person: no. {n}, from {source}",
+  team_joined_share: "🎉 New person: no. {n}, from a shared meeting",
+  team_first_meeting: "🎙️ Person no. {n} recorded their first call",
+  team_first_share: "🔗 Person no. {n} shared a meeting for the first time",
+  team_people: "🏆 {n} people on Recordem!",
+  team_calls: "🏆 {n} calls recorded with Recordem!",
+  team_deploy: "🚀 New version live: {version}",
+  team_day: "🌙 The day, {date}",
+  team_day_numbers: "👋 New people: {people}\n🎙️ Calls: {calls}, by {active}\n🔗 Shared: {shares}",
 } as const;

@@ -3,6 +3,7 @@
 //   3 days. An endpoint still failing after that is turned off (the api lists it with disabled_at).
 // - notes: a final transcript is read by a language model (notes.ts), when one is configured (llm.ts).
 // - facts: how many people sign up, record and come back, when the server measures it (measure.ts). Off by default.
+// - team: key moments for whoever runs the server, in their Telegram (team.ts). Off by default.
 import { connect, meetings, notes, recordings, transcripts, webhooks } from "@recordem/db";
 import { Queue, Worker, type Job } from "bullmq";
 import { and, eq, isNull } from "drizzle-orm";
@@ -13,6 +14,7 @@ import { isIP } from "node:net";
 import * as llm from "./llm";
 import * as measure from "./measure";
 import { takeNotes } from "./notes";
+import * as team from "./team";
 
 const env = (k: string, d?: string) => process.env[k] ?? d ?? (() => { throw new Error(`${k} is not set`); })();
 const db = connect(env("DATABASE_URL"));
@@ -140,6 +142,16 @@ if (measuring) {
   new Worker("facts", async () => { await measure.sweep(db, measuring, all ? 36_500 : 7); all = false; }, { connection, concurrency: 1 })
     .on("failed", (_, e) => console.error(`measure: ${e.message}`));
   await facts.upsertJobScheduler("sweep", { every: Number(env("MEASUREMENT_EVERY_MS", "900000")) }, { opts: { removeOnComplete: 10, removeOnFail: 100 } });
+}
+
+const telling = team.team(process.env, pub, measure.auth(process.env));
+if (telling) {
+  const moments = new Queue("team", { connection });
+  new Worker("team", (job) => (job.name === "day" ? team.day(db, telling) : team.tell(db, telling)), { connection, concurrency: 1 })
+    .on("failed", (_, e) => console.error(`team: ${e.message}`));
+  const opts = { removeOnComplete: 10, removeOnFail: 100 };
+  await moments.upsertJobScheduler("tell", { every: Number(env("TEAM_EVERY_MS", "60000")) }, { name: "tell", opts });
+  await moments.upsertJobScheduler("day", { pattern: "0 21 * * *", tz: telling.zone }, { name: "day", opts });
 }
 
 console.log(`worker: webhooks${llm.enabled ? `, notes (${llm.MODEL})` : " (notes off: no LLM_API_KEY)"}`);

@@ -391,4 +391,16 @@ export const pt: Record<Key, string> = {
   dc_kept_out: "O que você dita fica fora da chamada que está sendo gravada.",
   today_at: "Hoje, {time}",
   yesterday_at: "Ontem, {time}",
+
+  // The server's own team, told of key moments (apps/worker/src/team.ts)
+  team_joined: "🎉 Pessoa nova: a nº {n}",
+  team_joined_from: "🎉 Pessoa nova: a nº {n}, veio de {source}",
+  team_joined_share: "🎉 Pessoa nova: a nº {n}, veio de uma reunião compartilhada",
+  team_first_meeting: "🎙️ A pessoa nº {n} gravou a primeira chamada",
+  team_first_share: "🔗 A pessoa nº {n} compartilhou uma reunião pela primeira vez",
+  team_people: "🏆 {n} pessoas no Recordem!",
+  team_calls: "🏆 {n} chamadas gravadas com o Recordem!",
+  team_deploy: "🚀 Nova versão no ar: {version}",
+  team_day: "🌙 Resumo do dia, {date}",
+  team_day_numbers: "👋 Pessoas novas: {people}\n🎙️ Chamadas: {calls}, de {active}\n🔗 Compartilhadas: {shares}",
 };

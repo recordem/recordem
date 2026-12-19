@@ -24,6 +24,10 @@ x-app: &app
     MEASUREMENT_URL: http://localhost:39430/measured
     MEASUREMENT_KEY: fake
     MEASUREMENT_EVERY_MS: "2000"
+    TELEGRAM_API: http://localhost:39430/telegram
+    TELEGRAM_BOT_TOKEN: fake
+    TELEGRAM_CHAT_ID: "1"
+    TEAM_EVERY_MS: "1000"
 
 services:
   postgres:

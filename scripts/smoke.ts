@@ -202,6 +202,10 @@ if (process.env.MEASURED_URL) {
   }
   step("measured: signed up through a share, recorded, shared", mine.some((m) => m.event === "first_share") && mine.some((m) => m.event === "active_day") && mine.some((m) => m.event === "referred_signup"), [...new Set(mine.map((m) => m.event ?? m.type))]);
   step("measured with where the sign-up came from", mine.find((m) => m.type === "identify")?.context?.touch?.first?.utm_source === "share");
+  let told: string[] = [];
+  for (let i = 0; i < 150 && !told.some((x) => x.includes("shared a meeting")); i++) { told = await (await fetch(new URL("/told", process.env.MEASURED_URL))).json() as string[]; await Bun.sleep(100); }
+  step("the team hears of the new person, their first call and their first share", ["from a shared meeting", "recorded their first call", "shared a meeting"].every((w) => told.some((x) => x.includes(w))), told);
+  step("each once, and never who", new Set(told).size === told.length && !/@|Smoke|Weekly/.test(told.join()));
   step("never an email, a name or a title", !raw.includes("@") && !raw.includes("Smoke") && !raw.includes("Weekly"));
 }
 
