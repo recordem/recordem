@@ -197,6 +197,14 @@ export class DesktopSdk {
     await this.#call("setUploadToken", params);
   }
 
+  /**
+   * Gives recordings without an owner (made before you set `owner`) to the one signed in now. They then wait for a token
+   * of theirs (`setUploadToken`). `metadata`, when given, takes the place of what they had.
+   */
+  async claimRecordings(params: { recordingIds: string[]; owner: string; metadata?: unknown }): Promise<void> {
+    await this.#call("claimRecordings", params);
+  }
+
   /** A window to record with no call (in person); returns its id. */
   async prepareDesktopAudioRecording(): Promise<string> {
     const r = await this.#call<{ windowId: string }>("prepareDesktopAudioRecording");

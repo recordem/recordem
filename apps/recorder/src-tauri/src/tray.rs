@@ -46,7 +46,9 @@ fn menu(app: &AppHandle, recording: bool, paused: bool, muted: bool) -> tauri::R
     let menu = Menu::new(app)?;
     if recording {
         menu.append_items(&[&item("mute", t(if muted { "m_unmute" } else { "m_mute" }))?, &item("pause", t(if paused { "m_resume" } else { "m_pause" }))?, &item("stop", t("m_stop"))?, &line()?])?;
-        menu.append(&item("live", t("m_live"))?)?;
+        if crate::can_follow(app) {
+            menu.append(&item("live", t("m_live"))?)?;
+        }
     } else if crate::ready(app) {
         menu.append_items(&[&item("record", t("m_record_now"))?, &line()?])?;
     }
@@ -63,7 +65,7 @@ pub fn refresh(app: &AppHandle) {
     let s = app.state::<Shared>();
     let Some(tray) = app.tray_by_id("main") else { return };
     let (recording, muted, paused) = (s.recording(), s.muted.load(Ordering::Relaxed), s.paused.load(Ordering::Relaxed));
-    let shown = format!("{recording} {paused} {muted} {} {} {:?}", crate::ready(app), crate::i18n::locale(), update::available());
+    let shown = format!("{recording} {paused} {muted} {} {} {} {:?}", crate::can_follow(app), crate::ready(app), crate::i18n::locale(), update::available());
     if std::mem::replace(&mut *SHOWN.lock().unwrap(), shown.clone()) != shown {
         let dot = recording && !paused;
         let _ = tray.set_icon(Image::from_bytes(if dot { REC } else { IDLE }).ok());

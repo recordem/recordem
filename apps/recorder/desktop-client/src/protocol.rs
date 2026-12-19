@@ -103,6 +103,11 @@ pub struct Settings {
     /// The name of the person on this computer, when the call app doesn't show it: their voice is the mic.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub self_name: Option<String>,
+    /// Who is signed in to the host, for one where that can change ("" = nobody); any text that tells people apart. A
+    /// recording keeps the owner it started with, and nothing of it is sent while someone else is here. Never set:
+    /// recordings have no owner and all of them are sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
     /// Watch for calls (`meeting-detected`); default true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detect: Option<bool>,
@@ -144,7 +149,12 @@ pub struct Pending {
     pub started_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<String>,
-    /// Its token is missing or expired: send a fresh one with `setUploadToken`.
+    /// Whose it is (`owner` of the settings when it started). None: from before that was kept, or nobody was signed in;
+    /// `claimRecordings` gives it one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    /// It can't be sent as things are (its token is missing, expired, or for another server or person): send a fresh one
+    /// with `setUploadToken`.
     pub needs_token: bool,
     /// What the host gave `startRecording`, as it was.
     #[serde(default, skip_serializing_if = "Value::is_null")]
@@ -162,6 +172,10 @@ pub struct StartRecording {
     /// Its token comes later with `setUploadToken`; until then nothing is sent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recording_id: Option<String>,
+    /// Who the host started it for (`Settings::owner`, "" = nobody): refused when someone else signed in on the way here.
+    /// None: whoever is signed in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
     /// Kept with the recording and given back in `pending`.
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub metadata: Value,

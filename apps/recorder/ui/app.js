@@ -66,6 +66,10 @@ DO.welcomed = () => { welcome = false; draw(last); };
 
 // --- Home --------------------------------------------------------------------------------------------------------------
 
+/** Recordings that don't say whose they are: how many, and the way to say they are yours. */
+const nobodys = (s) => (s.nobodys ? `<div class="notice plain">${ICONS.user}<div class="body"><b>${esc(count("m_nobodys", s.nobodys))}</b><span>${t("m_nobodys_sub")}</span></div><button class="btn btn-sm" data-do="claim">${t("m_nobodys_claim")}</button></div>` : "");
+DO.claim = (_, b) => asked(b, t("m_nobodys_ask"), () => invoke("claim_recordings"));
+
 function home(s) {
   const r = s.recording;
   const top = r ? `<div class="group now"><div class="hstack"><span class="dot ${r.paused ? "idle" : "live"}"></span><h2 class="grow">${esc(r.title ?? t("untitled"))}</h2><span class="timer" data-since="${esc(r.started_at)}">${clock(r.started_at)}</span></div>
@@ -74,9 +78,11 @@ function home(s) {
   const action = (x) => (x.state === "failed" ? `<button class="btn btn-sm" data-do="retry" data-name="recordingId" data-arg="${esc(x.recording_id)}">${t("try_again")}</button>`
     : x.meeting_id && !x.state ? `<button class="btn btn-sm" data-do="open" data-name="meetingId" data-arg="${esc(x.meeting_id)}">${t("m_open_notes")}</button>` : "");
   return `${top}
+    ${s.step === "sign_in" ? `<div class="notice">${ICONS.user}<div class="body"><b>${t("m_sign_in")}</b><span>${t(waiting ? "o_signin_wait" : "m_sign_in_sub")}</span></div><button class="btn btn-sm btn-primary" data-do="signin">${t("sign_in")}</button></div>` : ""}
     ${s.blind ? `<div class="notice">${ICONS.user}<div class="body"><b>${t("m_names_off")}</b><span>${bold(t(s.blind.status === "denied" ? "o_names_how" : "o_names_sub", { app: s.app }))}</span></div>${s.blind.status === "denied"
       ? `<button class="btn btn-sm" data-do="open_permission" data-name="id" data-arg="accessibility">${t("p_open")}</button>` : `<button class="btn btn-sm" data-do="ask" data-arg="accessibility">${t("p_allow")}</button>`}</div>` : ""}
     ${s.waiting ? `<div class="notice plain">${ICONS.alert}<div class="body"><b>${esc(count("m_waiting", s.waiting))}</b><span>${t("m_waiting")}</span></div></div>` : ""}
+    ${nobodys(s)}
     <div><h3>${t("m_recent")}</h3>${s.recent.length ? `<div class="group">${s.recent.map((x) => setting(x.title ?? t("untitled"), rowState(x), action(x))).join("")}</div>` : `<div class="empty"><p>${t("m_none")}</p></div>`}</div>
     <div><button class="btn" data-do="open_portal">${t("m_in_browser")}${ICONS.external}</button></div>`;
 }
@@ -139,7 +145,8 @@ function settings(s) {
       ${setting(t("s_call_langs"), t("s_call_langs_sub"), `<div class="tags">${[...new Set([...LANGS, ...c.languages])].map((l) => `<button class="chip" data-do="speak" data-arg="${l}" aria-pressed="${c.languages.includes(l)}">${esc(langName(l))}</button>`).join("")}</div>`, "stack")}
       ${switchRow("launch_at_login", t("s_login"), "", c.launch_at_login)}
     </div>
-    <div class="group">${setting(c.account || t("signed_in"), c.account ? t("signed_in") : "", `<button class="btn" data-do="signout">${t("sign_out")}</button>`)}</div>
+    <div class="group">${c.signed_in ? setting(c.account || t("signed_in"), c.account ? t("signed_in") : "", `<button class="btn" data-do="signout">${t("sign_out")}</button>`)
+      : setting(t("m_sign_in"), t("m_sign_in_sub"), `<button class="btn btn-primary" data-do="signin">${t("sign_in")}</button>`)}</div>
     <details id="advanced" ${advanced ? "open" : ""}><summary>${ICONS.right}${t("s_advanced")}</summary>
       <div class="group">
         ${setting(t("s_model"), model, `<button class="btn" data-do="go_to" data-arg="models">${t("dc_shortcut_change")}</button>`)}

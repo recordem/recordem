@@ -51,6 +51,18 @@ fn url(c: &Config, path: &str) -> String {
     format!("{}/v1{}", c.api_url.trim_end_matches('/'), path)
 }
 
+/// The server understood and said no: asking again gives the same answer.
+#[derive(Debug)]
+pub struct Refused(String);
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Refused {}
+
 async fn check(r: reqwest::Response) -> anyhow::Result<reqwest::Response> {
     if r.status().is_success() {
         return Ok(r);
@@ -58,6 +70,9 @@ async fn check(r: reqwest::Response) -> anyhow::Result<reqwest::Response> {
     let status = r.status();
     let body: serde_json::Value = r.json().await.unwrap_or_default();
     let msg = body.get("message").or_else(|| body.get("error")).and_then(|e| e.as_str()).unwrap_or("").to_string();
+    if status == reqwest::StatusCode::FORBIDDEN {
+        return Err(Refused(format!("403 {msg}")).into());
+    }
     anyhow::bail!("{} {}", status.as_u16(), msg)
 }
 

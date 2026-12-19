@@ -45,6 +45,9 @@ export type InitConfig = {
   shareReaderDumps?: boolean;
   /** The name of the person on this computer, when the call app doesn't show it. */
   selfName?: string;
+  /** Who is signed in to your app, if that can change ("" = nobody). A recording keeps the owner it started with, and
+   * nothing of it is sent while someone else is here. */
+  owner?: string;
   /** Watch for calls (`meeting-detected`); default true. */
   detect?: boolean;
 };
@@ -55,7 +58,10 @@ export type PendingRecording = {
   window: RecordemWindow;
   startedAt: string;
   endedAt?: string;
-  /** Its token is missing or expired: send a fresh one with `setUploadToken`. */
+  /** Whose it is: `owner` of the settings when it started. */
+  owner?: string;
+  /** It can't be sent as things are (its token is missing, expired, or for another server or owner): send a fresh one
+   * with `setUploadToken`. */
   needsToken: boolean;
   /** What the host gave `startRecording`. */
   metadata?: unknown;
@@ -83,6 +89,8 @@ export type StartRecording = {
   /** Instead of a token, to start before your backend answers: the id the recording will be created with. Its token
    * comes later with `setUploadToken`; until then nothing is sent. */
   recordingId?: string;
+  /** Who you started it for (`owner` of the settings): refused when that is no longer who is signed in. */
+  owner?: string;
   /** Kept with the recording and given back in `pending`. */
   metadata?: unknown;
 };

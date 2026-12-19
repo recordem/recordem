@@ -42,6 +42,15 @@ test("a refused command rejects with the engine's reason", async () => {
   expect(e.command).toBe("startRecording");
 });
 
+test("recordings without an owner are claimed by who is signed in", async () => {
+  sdk = new DesktopSdk({ enginePath: engine });
+  await sdk.init({ ...config, owner: "ana" });
+  const waits = next(sdk, "upload-status");
+  await sdk.claimRecordings({ recordingIds: ["old"], owner: "ana", metadata: { title: "Sync" } });
+  expect(await waits).toEqual({ recordingId: "old", status: "waiting", error: '{"title":"Sync"}' });
+  expect(await sdk.claimRecordings({ recordingIds: ["old"], owner: "bia" }).catch((e) => e)).toBeInstanceOf(DesktopSdkError);
+});
+
 test("an engine that exits on its own is started again, with the same init", async () => {
   const state = join(mkdtempSync(join(tmpdir(), "rd-")), "starts");
   sdk = new DesktopSdk({ enginePath: engine, env: { FAKE_STATE: state } });

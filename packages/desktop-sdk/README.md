@@ -52,6 +52,7 @@ accessibility permissions as your app). Your Info.plist needs `NSMicrophoneUsage
 | `listModels()`, `downloadModel(id)`, `cancelModelDownload(id)`, `deleteModel(id)` | the models to pick from (Whisper and Parakeet, with size and a speed from 1 to 5) |
 | `startRecording({ windowId, uploadToken })` | resolves the recording id |
 | `startRecording({ windowId, recordingId })`, then `setUploadToken({ recordingId, uploadToken })` | start before your backend answers |
+| `claimRecordings({ recordingIds, owner, metadata? })` | gives recordings without an owner to who is signed in (see [People who sign in](#people-who-sign-in)) |
 | `stopRecording`, `pauseRecording`, `resumeRecording` (`{ windowId }`) | |
 | `prepareDesktopAudioRecording()` | a window to record with no call (in person) |
 | `permissions()`, `requestPermission(p)`, `openPermissionSettings(p)` | `microphone`, `system-audio`, `accessibility`, `automation` |
@@ -66,6 +67,14 @@ recording may start), `recording-ended`,
 A recording that couldn't be sent stays on the computer and is resumed at the next `init`; one whose token expired
 comes back as `upload-status` `waiting`: get a fresh token (create the recording again with the same `id`) and call
 `setUploadToken`.
+
+## People who sign in
+
+If more than one person can use your app on the same computer, set `owner` in `init` and `configure` to something that
+tells them apart (`""` when nobody is signed in). Each recording keeps the owner it started with, and nothing of it is
+sent while someone else is there: its `upload-status` is `waiting` until its owner is back and you give it a token.
+Recordings from before you set `owner` have none (`pending()` lists them without it): ask whose they are, then
+`claimRecordings`.
 
 `RECORDEM_DESKTOP_PATH` points the SDK at an engine of your own (development), and skips the download.
 

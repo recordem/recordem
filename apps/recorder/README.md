@@ -85,7 +85,9 @@ texts from the same dictionaries (`src-tauri/src/i18n.rs`). It must work on macO
 lines, its voices, the pass after the call and the upload go on behind the next one, one recording at a time. The app
 follows each on its own (`src-tauri/src/jobs.rs`): sends again what couldn't be sent, and looks for the notes
 (`GET /v1/recordings/{id}/notes`, less and less often) to tell when they are ready. Each recording
-keeps whose it is: with someone else signed in it is neither shown nor sent, and it goes once that person signs in again.
+keeps whose it is: with someone else signed in it is neither shown nor sent, and it goes once that person signs in again. The engine asks this itself, for
+the person and for the server, before every request. Recordings from versions that didn't keep an owner belong to whoever
+was signed in at the update; with nobody signed in they stay on the Mac until someone says they are theirs.
 
 **Dictation** (`src-tauri/src/dictation/`, `engine/src/dictation.rs`): a global shortcut (⌥ Space) held or tapped, Esc to
 give up, and the text goes in where the cursor is, through the clipboard, which is put back. The live model writes it and

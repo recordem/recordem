@@ -91,8 +91,20 @@ struct Meta {
     /// The token it is sent with; a fresh one replaces it (`set_upload_token`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     upload_token: Option<String>,
+    /// The server that gave it: it is sent nowhere else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    token_server: Option<String>,
+    /// Who was signed in to the host when it started (Settings::owner).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    owner: Option<String>,
     #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
     metadata: serde_json::Value,
+}
+
+impl Meta {
+    fn pass(&self) -> api::Pass {
+        api::Pass { owner: self.owner.clone(), server: self.token_server.clone(), token: self.upload_token.clone() }
+    }
 }
 
 /// The recording going on.
@@ -151,11 +163,19 @@ fn write_json<T: Serialize>(p: &Path, v: &T) -> anyhow::Result<()> {
 /// Changes a recording's meta.json. Its end and its token can arrive at the same time, from two threads: one change at
 /// a time, or one of them would be lost (and without its end, a recording is never sent).
 fn update_meta(dir: &Path, f: impl FnOnce(&mut Meta)) -> anyhow::Result<Meta> {
+    try_update_meta(dir, |m| {
+        f(m);
+        Ok(())
+    })
+}
+
+/// `update_meta`, with nothing changed when `f` refuses.
+fn try_update_meta(dir: &Path, f: impl FnOnce(&mut Meta) -> anyhow::Result<()>) -> anyhow::Result<Meta> {
     static ONE: Mutex<()> = Mutex::new(());
     let _one = ONE.lock().unwrap();
     let path = dir.join("meta.json");
     let mut meta: Meta = read_json(&path)?;
-    f(&mut meta);
+    f(&mut meta)?;
     write_json(&path, &meta)?;
     Ok(meta)
 }
@@ -175,15 +195,6 @@ fn spoken(segments: &[api::Segment]) -> String {
     }
     n.sort_by(|a, b| b.1.cmp(&a.1));
     n.into_iter().map(|(l, _)| l).collect::<Vec<_>>().join(",")
-}
-
-/// A token good for at least another minute.
-fn usable(token: Option<&str>) -> Option<String> {
-    let t = token?;
-    match recordem_desktop::token_expiry(t) {
-        Some(exp) if exp < chrono::Utc::now().timestamp() + 60 => None,
-        _ => Some(t.to_string()),
-    }
 }
 
 fn meeting_app(id: &str) -> Option<Option<&'static str>> {
@@ -401,8 +412,13 @@ impl Engine {
         anyhow::ensure!(rec.is_none(), "already recording");
         let dir = config::recordings_dir().join(&id);
         anyhow::ensure!(!dir.join("meta.json").exists(), "recording {id} was already made on this computer");
-        std::fs::create_dir_all(&dir)?;
         let cfg = config::load();
+        // Read once: the same for this check and for what is written down.
+        let owner = cfg.owner.clone().filter(|o| !o.is_empty());
+        if let Some(meant) = &p.owner {
+            anyhow::ensure!(owner.as_deref().unwrap_or_default() == meant, "someone else signed in: not recorded in their name");
+        }
+        std::fs::create_dir_all(&dir)?;
         let meta = Meta {
             id: id.clone(),
             meeting_id: None,
@@ -413,11 +429,15 @@ impl Engine {
             language: cfg.languages.clone(),
             window_id: Some(window.id.clone()),
             upload_token: p.upload_token.clone(),
+            token_server: p.upload_token.is_some().then(|| cfg.api_url.clone()),
+            owner,
             metadata: p.metadata.clone(),
         };
+        // What was noticed reading the last call's window isn't this one's to send.
+        participants::REPORTS.lock().unwrap().clear();
         write_json(&dir.join("meta.json"), &meta)?;
         let stop = CancellationToken::new();
-        let token: live::Token = Arc::new(Mutex::new(p.upload_token.clone()));
+        let token: live::Token = Arc::new(Mutex::new(meta.pass()));
         let (muted, paused) = (Arc::new(AtomicBool::new(false)), Arc::new(AtomicBool::new(false)));
         *rec = Some(Rec { id: id.clone(), window: window.clone(), stop: stop.clone(), token: token.clone(), muted: muted.clone(), paused: paused.clone(), stop_timer: None });
         drop(rec);
@@ -444,7 +464,7 @@ impl Engine {
                 }
             });
             let (e, id, stop2, people, dir2, w) = (self.clone(), meta.id.clone(), stop.clone(), people.clone(), dir.clone(), window.clone());
-            let sender = rt.spawn(live::send(cfg.api_url.clone(), token, meta.id.clone(), segs, stop2, people, dir2, move |s, name| {
+            let sender = rt.spawn(live::send(token, meta.id.clone(), segs, stop2, people, dir2, move |s, name| {
                 let mut data = serde_json::to_value(s).unwrap_or_default();
                 if let Some(n) = name {
                     data["name"] = n.into();
@@ -609,16 +629,45 @@ impl Engine {
             anyhow::ensure!(r == recording_id, "the upload token is for recording {r}, not {recording_id}");
         }
         let dir = config::recordings_dir().join(recording_id);
-        let meta = update_meta(&dir, |m| m.upload_token = Some(token.to_string())).map_err(|_| anyhow::anyhow!("no recording {recording_id} on this computer"))?;
+        anyhow::ensure!(dir.join("meta.json").exists(), "no recording {recording_id} on this computer");
+        let cfg = config::load();
+        // A token asked for before someone else signed in may only get here now.
+        let meta = try_update_meta(&dir, |m| {
+            anyhow::ensure!(m.pass().is_theirs(&cfg), "{}", api::Held::Owner);
+            (m.upload_token, m.token_server) = (Some(token.to_string()), Some(cfg.api_url.clone()));
+            Ok(())
+        })?;
         let live = self.0.rec.lock().unwrap().as_ref().filter(|r| r.id == recording_id).map(|r| r.token.clone());
         let live = live.or_else(|| self.0.finishing.lock().unwrap().iter().find(|(id, _)| id == recording_id).map(|(_, t)| t.clone()));
         match live {
-            Some(t) => *t.lock().unwrap() = Some(token.to_string()),
+            Some(t) => *t.lock().unwrap() = meta.pass(),
             None if !dir.join("sent").exists() && meta.ended_at.is_some() => {
                 let e = self.clone();
                 self.0.rt.spawn(async move { e.process(dir).await });
             }
             None => {}
+        }
+        Ok(())
+    }
+
+    /// Recordings without an owner become `owner`'s, who is the one signed in. A token they had was someone's: gone, and
+    /// so is what the host had linked them to, when it gives other `metadata`. In one write, or a restart in between
+    /// would find them half claimed.
+    pub fn claim_recordings(&self, ids: &[String], owner: &str, metadata: Option<&serde_json::Value>) -> anyhow::Result<()> {
+        anyhow::ensure!(!owner.is_empty() && config::load().owner.as_deref() == Some(owner), "only whoever is signed in can claim recordings");
+        for id in ids {
+            let id_ok = !id.is_empty() && id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+            anyhow::ensure!(id_ok, "not a recording: {id}");
+            try_update_meta(&config::recordings_dir().join(id), |m| {
+                anyhow::ensure!(m.owner.as_deref().is_none_or(|o| o == owner), "recording {id} is someone else's");
+                if m.owner.is_none() {
+                    (m.owner, m.upload_token, m.token_server) = (Some(owner.into()), None, None);
+                    if let Some(new) = metadata {
+                        (m.metadata, m.meeting_id, m.title) = (new.clone(), None, None);
+                    }
+                }
+                Ok(())
+            })?;
         }
         Ok(())
     }
@@ -632,8 +681,7 @@ impl Engine {
     /// Tells the server the recording failed for good (best effort: with no usable token, only the host knows).
     async fn report(&self, dir: &Path, reason: &str, message: &str) {
         let Ok(meta) = read_json::<Meta>(&dir.join("meta.json")) else { return };
-        let Some(token) = usable(meta.upload_token.as_deref()) else { return };
-        let target = api::Target { api_url: config::load().api_url, token };
+        let Ok(target) = meta.pass().target() else { return };
         if let Err(e) = api::report_failure(&target, &meta.id, reason, message).await {
             eprintln!("failure of {} not reported: {e}", meta.id);
         }
@@ -656,7 +704,7 @@ impl Engine {
             let mut busy = self.0.busy.lock().unwrap();
             // A token that came while this one was being worked on found it busy: it is used now, or nobody would.
             if let Some(tried) = tried
-                && read_json::<Meta>(&dir.join("meta.json")).is_ok_and(|m| m.upload_token != tried && usable(m.upload_token.as_deref()).is_some())
+                && read_json::<Meta>(&dir.join("meta.json")).is_ok_and(|m| m.upload_token != tried && m.pass().target().is_ok())
             {
                 continue;
             }
@@ -728,27 +776,27 @@ impl Engine {
         };
         let cfg = config::load();
         // From the disk again: transcribing takes minutes, and the token often arrives meanwhile.
-        let held = read_json(&dir.join("meta.json")).unwrap_or(meta).upload_token;
-        let Some(token) = usable(held.as_deref()) else {
-            self.status(id, UploadStatus::Waiting, None, Some(if held.is_some() { "the upload token expired" } else { "no upload token yet" }.into()));
-            return Some(held);
-        };
+        let pass = read_json(&dir.join("meta.json")).unwrap_or(meta).pass();
+        if let Err(held) = pass.target() {
+            self.status(id, UploadStatus::Waiting, None, Some(held.to_string()));
+            return Some(pass.token);
+        }
         self.status(id, UploadStatus::Uploading, Some(1000), None);
-        let target = api::Target { api_url: cfg.api_url.clone(), token };
         // The text first (the part that matters), then the audio: the whole call, and your own voice in high quality.
-        // All idempotent, so a retry resends everything.
+        // All idempotent, so a retry resends everything. Each asks again whether it may go: uploading an hour of audio takes
+        // minutes, and someone else can have signed in meanwhile.
         let sent = async {
-            api::deliver(&target, id, &transcript).await?;
+            api::deliver(&pass.target()?, id, &transcript).await?;
             let d = dir.to_path_buf();
             let (mix, voice) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> { Ok((capture::call_m4a(&d)?, capture::voice_m4a(&d)?)) }).await??;
-            api::upload_track(&target, id, "mix", &mix).await?;
+            api::upload_track(&pass.target()?, id, "mix", &mix).await?;
             if let Some(v) = voice {
-                api::upload_track(&target, id, "mic_hq", &v).await?;
+                api::upload_track(&pass.target()?, id, "mic_hq", &v).await?;
             }
             // The reader's broken snapshots, when allowed: a failure here doesn't hold the recording back.
             if cfg.share_reader_dumps {
                 for (name, bytes) in dumps::all(dir) {
-                    if let Err(e) = api::put_reader_dump(&target, id, &name, bytes).await {
+                    if let Err(e) = api::put_reader_dump(&pass.target()?, id, &name, bytes).await {
                         eprintln!("reader dump {name} not sent: {e}");
                     }
                 }
@@ -767,9 +815,9 @@ impl Engine {
                 }
                 self.status(id, UploadStatus::Done, Some(1000), None);
             }
-            Err(e) if e.is::<api::Unauthorized>() => {
+            Err(e) if e.is::<api::Unauthorized>() || e.is::<api::Held>() => {
                 self.status(id, UploadStatus::Waiting, None, Some(e.to_string()));
-                return Some(held);
+                return Some(pass.token);
             }
             Err(e) => self.status(id, UploadStatus::Failed, None, Some(format!("couldn't send it ({e}); it stays on this computer and is tried again at the next start"))),
         }
@@ -804,7 +852,8 @@ impl Engine {
                     window: m.call.window(m.window_id.as_deref().unwrap_or("")),
                     started_at: m.started_at.clone(),
                     ended_at: m.ended_at.clone(),
-                    needs_token: usable(m.upload_token.as_deref()).is_none(),
+                    owner: m.owner.clone(),
+                    needs_token: m.pass().target().is_err(),
                     metadata,
                 }
             })
@@ -983,7 +1032,7 @@ mod tests {
     use super::*;
 
     fn meta(id: &str) -> Meta {
-        Meta { id: id.into(), meeting_id: None, title: None, call: Call::default(), started_at: now(), ended_at: None, language: "en".into(), window_id: None, upload_token: None, metadata: serde_json::Value::Null }
+        Meta { id: id.into(), meeting_id: None, title: None, call: Call::default(), started_at: now(), ended_at: None, language: "en".into(), window_id: None, upload_token: None, token_server: None, owner: None, metadata: serde_json::Value::Null }
     }
 
     #[test]
@@ -1008,6 +1057,105 @@ mod tests {
         let stop = CancellationToken::new();
         *e.0.rec.lock().unwrap() = Some(Rec { id: "r".into(), window: w.clone(), stop: stop.clone(), token: Default::default(), muted: Default::default(), paused: Default::default(), stop_timer: Some(CancellationToken::new()) });
         (w, stop)
+    }
+
+    /// The engine's settings are the process's: the tests that set who is signed in take turns.
+    static SETTINGS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+    /// An API that only counts what it is asked: "PUT /v1/recordings/…".
+    async fn server(asked: Arc<Mutex<Vec<String>>>) -> String {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let at = format!("http://{}", l.local_addr().unwrap());
+        tokio::spawn(async move {
+            while let Ok((mut s, _)) = l.accept().await {
+                let asked = asked.clone();
+                tokio::spawn(async move {
+                    let mut b = [0u8; 2048];
+                    let n = s.read(&mut b).await.unwrap_or(0);
+                    asked.lock().unwrap().push(String::from_utf8_lossy(&b[..n]).lines().next().unwrap_or_default().into());
+                    let _ = s.write_all(b"HTTP/1.1 503 Not now\r\ncontent-length: 0\r\nconnection: close\r\n\r\n").await;
+                });
+            }
+        });
+        at
+    }
+
+    /// Ana left a transcribed recording with a good token. Whoever opens the app next, on whatever server, nothing of it
+    /// leaves this computer until it is her, on hers.
+    #[tokio::test]
+    async fn at_the_start_a_recording_left_behind_goes_to_nobody_else() {
+        let _turn = SETTINGS.lock().await;
+        let dir = std::env::temp_dir().join(format!("recordem-owner-{}", uuid::Uuid::new_v4()));
+        let (hers, his): (Arc<Mutex<Vec<String>>>, Arc<Mutex<Vec<String>>>) = Default::default();
+        let (a, b) = (server(hers.clone()).await, server(his.clone()).await);
+        let sign_in = |owner: &str, at: &str| config::apply(&Settings { data_dir: Some(dir.to_string_lossy().into()), api_url: Some(at.into()), owner: Some(owner.into()), ..Default::default() });
+        sign_in("ana", &a);
+        let r = config::recordings_dir().join("r");
+        std::fs::create_dir_all(&r).unwrap();
+        write_json(&r.join("meta.json"), &Meta { ended_at: Some(now()), upload_token: Some("x.e30.x".into()), token_server: Some(a.clone()), owner: Some("ana".into()), ..meta("r") }).unwrap();
+        write_json(&r.join("transcript.json"), &api::Transcript { ended_at: now(), language: None, model: None, segments: vec![], speakers: vec![] }).unwrap();
+
+        for (owner, at) in [("bia", &b), ("bia", &a), ("", &a), ("ana", &b)] {
+            sign_in(owner, at);
+            let said: Arc<Mutex<Vec<UploadStatus>>> = Default::default();
+            let heard = said.clone();
+            let e = Engine::new(move |ev| if let Event::UploadStatus { status, .. } = ev { heard.lock().unwrap().push(status) });
+            e.resume().await;
+            e.report(&r, "other", "x").await;
+            assert_eq!(*said.lock().unwrap(), [UploadStatus::Waiting], "{owner} at {at}");
+            assert!(e.pending()[0].needs_token);
+            assert_eq!(e.set_upload_token("r", "y.e30.y").is_ok(), owner == "ana", "a token of {owner}");
+            assert!(hers.lock().unwrap().is_empty() && his.lock().unwrap().iter().all(|_| owner == "ana"), "{owner} at {at}");
+        }
+        assert!(his.lock().unwrap().len() <= 1);
+
+        // Her, on her server, with a token of it.
+        write_json(&r.join("meta.json"), &Meta { ended_at: Some(now()), upload_token: Some("x.e30.x".into()), token_server: Some(a.clone()), owner: Some("ana".into()), ..meta("r") }).unwrap();
+        sign_in("ana", &a);
+        Engine::new(|_| {}).resume().await;
+        assert!(hers.lock().unwrap().iter().any(|l| l.starts_with("PUT /v1/recordings/r/transcript")), "{hers:?}");
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Between the click and the engine someone else signed in: no recording is made in their name, nor left half made.
+    #[tokio::test]
+    async fn a_recording_starts_only_for_whom_it_was_meant() {
+        let _turn = SETTINGS.lock().await;
+        let dir = std::env::temp_dir().join(format!("recordem-start-{}", uuid::Uuid::new_v4()));
+        let e = Engine::new(|_| {});
+        for (now, meant) in [("bia", "ana"), ("", "ana"), ("bia", "")] {
+            config::apply(&Settings { data_dir: Some(dir.to_string_lossy().into()), owner: Some(now.into()), ..Default::default() });
+            let start = StartRecording { window_id: e.prepare_desktop_audio_recording(), recording_id: Some("r".into()), owner: Some(meant.into()), ..Default::default() };
+            let refused = e.start_recording(&start).unwrap_err().to_string();
+            assert!(refused.contains("someone else signed in"), "{now:?} for {meant:?}: {refused}");
+            assert!(e.0.rec.lock().unwrap().is_none() && !config::recordings_dir().join("r").exists());
+        }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    #[tokio::test]
+    async fn only_whoever_is_signed_in_claims_and_only_what_is_nobodys() {
+        let _turn = SETTINGS.lock().await;
+        let dir = std::env::temp_dir().join(format!("recordem-claim-{}", uuid::Uuid::new_v4()));
+        config::apply(&Settings { data_dir: Some(dir.to_string_lossy().into()), owner: Some("bia".into()), ..Default::default() });
+        for (id, owner) in [("old", None), ("hers", Some("ana"))] {
+            let d = config::recordings_dir().join(id);
+            std::fs::create_dir_all(&d).unwrap();
+            write_json(&d.join("meta.json"), &Meta { owner: owner.map(String::from), upload_token: Some("x.e30.x".into()), ended_at: Some(now()), meeting_id: Some("hers".into()), metadata: serde_json::json!({ "meeting_id": "hers" }), ..meta(id) }).unwrap();
+        }
+        let e = Engine::new(|_| {});
+        assert!(e.claim_recordings(&["old".into()], "ana", None).is_err(), "she isn't here");
+        assert!(e.claim_recordings(&["hers".into()], "bia", None).is_err());
+        assert!(e.claim_recordings(&["../old".into()], "bia", None).is_err());
+        e.claim_recordings(&["old".into()], "bia", Some(&serde_json::json!({ "title": "Theirs now" }))).unwrap();
+        let m: Meta = read_json(&config::recordings_dir().join("old/meta.json")).unwrap();
+        assert_eq!((m.owner.as_deref(), m.upload_token), (Some("bia"), None), "with a token of someone before nothing is sent");
+        // As the next run finds it.
+        let left = Engine::new(|_| {}).pending().into_iter().find(|p| p.recording_id == "old").unwrap();
+        assert_eq!(left.metadata, serde_json::json!({ "title": "Theirs now" }), "no link to the meeting it had");
+        assert_eq!(read_json::<Meta>(&config::recordings_dir().join("hers/meta.json")).unwrap().owner.as_deref(), Some("ana"));
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[tokio::test]
@@ -1041,14 +1189,16 @@ mod tests {
     /// transcription early), the second is already being recorded, and muting one is not muting the other.
     #[tokio::test]
     async fn a_call_winding_down_doesnt_touch_the_next_one() {
+        let _turn = SETTINGS.lock().await;
         let dir = std::env::temp_dir().join(format!("recordem-two-{}", uuid::Uuid::new_v4()));
         config::apply(&Settings { data_dir: Some(dir.to_string_lossy().into()), ..Default::default() });
         let said: Arc<Mutex<Vec<Event>>> = Default::default();
         let heard = said.clone();
         let e = Engine::new(move |ev| heard.lock().unwrap().push(ev));
+        config::apply(&Settings { owner: Some("ana".into()), ..Default::default() });
         let first = config::recordings_dir().join("first");
         std::fs::create_dir_all(&first).unwrap();
-        write_json(&first.join("meta.json"), &Meta { ended_at: Some(now()), ..meta("first") }).unwrap();
+        write_json(&first.join("meta.json"), &Meta { ended_at: Some(now()), owner: Some("ana".into()), ..meta("first") }).unwrap();
         let token: live::Token = Default::default();
         e.0.finishing.lock().unwrap().push(("first".into(), token.clone()));
         let (muted, stop) = (Arc::new(AtomicBool::new(false)), CancellationToken::new());
@@ -1057,7 +1207,7 @@ mod tests {
 
         e.set_upload_token("first", "a.e30.b").unwrap();
         e.process(first.clone()).await;
-        assert_eq!(token.lock().unwrap().as_deref(), Some("a.e30.b"), "the first call's last live lines go with it");
+        assert_eq!(token.lock().unwrap().token.as_deref(), Some("a.e30.b"), "the first call's last live lines go with it");
         assert_eq!(read_json::<Meta>(&first.join("meta.json")).unwrap().upload_token.as_deref(), Some("a.e30.b"));
         assert!(!said.lock().unwrap().iter().any(|e| matches!(e, Event::UploadStatus { .. })), "not transcribed while it winds down");
         assert!(muted.load(Ordering::Relaxed) && !stop.is_cancelled());

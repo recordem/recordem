@@ -28,6 +28,7 @@ follow((s) => {
   const html = s.recording ? recordingPanel(s.recording) + foot : `
     <div class="panel-sec panel-row"><div class="lab"><b>${t("m_ready")}</b><span class="t2 sm">${t("m_ready_sub")}</span></div><button class="btn btn-dot" data-do="record_now">${t("m_record_now")}</button></div>
     ${dictate(s.dictation)}
+    ${s.nobodys ? `<div class="panel-sec panel-row"><div class="lab"><span class="sm">${esc(count("m_nobodys", s.nobodys))}</span></div><button class="btn btn-sm" data-do="show" data-name="page" data-arg="home">${t("s_review")}</button></div>` : ""}
     <div class="panel-sec"><div class="t2 sm" style="margin-bottom:4px">${t("m_recent")}</div>${s.recent.slice(0, 3).map(item).join("") || `<p class="t2 sm">${t("m_none")}</p>`}</div>
     ${foot}`;
   paint($view, html);

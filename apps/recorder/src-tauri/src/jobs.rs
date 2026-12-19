@@ -76,7 +76,11 @@ impl Jobs {
         match status {
             UploadStatus::Transcribing => self.set(id, Stage::Transcribing),
             UploadStatus::Uploading => self.set(id, Stage::Sending { tries }),
-            UploadStatus::Waiting => self.set(id, Stage::Waiting { tries, next: now + if tries == 0 { 0 } else { wait(tries) } }),
+            // Its first token is asked for at once. One the server refused while sending was a try like any other.
+            UploadStatus::Waiting => {
+                let tries = tries + usize::from(matches!(before, Some(Stage::Sending { .. })));
+                self.set(id, Stage::Waiting { tries, next: now + if tries == 0 { 0 } else { wait(tries) } });
+            }
             UploadStatus::Done => self.set(id, Stage::Sent { looks: 0, next: now + NOTES[0] }),
             // Sending it is tried again; what couldn't be transcribed would fail the same way.
             UploadStatus::Failed if matches!(before, Some(Stage::Sending { .. })) => self.set(id, Stage::Waiting { tries: tries + 1, next: now + wait(tries + 1) }),
@@ -223,6 +227,23 @@ mod tests {
         assert_eq!(waits, [15, 30, 60, 120, 300, 600, 600, 600]);
         j.status("a", U::Done, at);
         assert_eq!(j.waiting(|_| true), 0);
+    }
+
+    #[test]
+    fn a_token_refused_while_sending_counts_as_a_try() {
+        let mut j = Jobs::default();
+        j.status("a", U::Transcribing, 0);
+        j.status("a", U::Waiting, 0);
+        assert_eq!(j.due(0, |_| true), [Due::Send("a".into())], "the first token, at once");
+        let (mut at, mut waits) = (0, vec![]);
+        for _ in 0..5 {
+            j.status("a", U::Uploading, at);
+            j.status("a", U::Waiting, at);
+            let next = (at..).find(|t| !j.due(*t, |_| true).is_empty()).unwrap();
+            waits.push(next - at);
+            at = next;
+        }
+        assert_eq!(waits, [15, 30, 60, 120, 300], "and not every second");
     }
 
     #[test]

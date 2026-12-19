@@ -25,6 +25,15 @@ struct Token {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Claim {
+    recording_ids: Vec<String>,
+    owner: String,
+    #[serde(default)]
+    metadata: Option<Value>,
+}
+
+#[derive(Deserialize)]
 struct Muted {
     muted: bool,
 }
@@ -75,6 +84,11 @@ async fn handle(engine: &Engine, cmd: &str, p: Value) -> anyhow::Result<Value> {
         "setUploadToken" => {
             let t: Token = params(p)?;
             engine.set_upload_token(&t.recording_id, &t.upload_token)?;
+            Value::Null
+        }
+        "claimRecordings" => {
+            let c: Claim = params(p)?;
+            engine.claim_recordings(&c.recording_ids, &c.owner, c.metadata.as_ref())?;
             Value::Null
         }
         "prepareDesktopAudioRecording" => json!({ "windowId": engine.prepare_desktop_audio_recording() }),
