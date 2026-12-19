@@ -1,18 +1,30 @@
 // A meeting: its recording's notes and transcript with names on the voices, a player where a line's time seeks to it,
 // and, while the call goes on, the transcript growing live over the event stream.
 import { RecordemError, type MeetingDetail, type Notes, type Participants, type Recording, type Segment, type SpeakerName, type Transcript } from "@recordem/sdk";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { Icon, Timeline, voices, type Track } from "@recordem/ui";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
-import { callApp, clock, day, duration, speakerName, time } from "./format";
-import { link, list, navigate } from "./router";
+import { subject } from "./auth";
+import { callApp, clock, duration, meetingName, speakerName, voiceOf } from "./format";
+import { Frame, Loading } from "./Frame";
+import { useT } from "./i18n";
+import { NotesView, notesText, type Owner } from "./NotesView";
+import { list, navigate } from "./router";
+import { ShareDialog } from "./Share";
+
+/** What a search result asked for: its recording, and the moment in it. */
+const wanted = () => { const q = new URLSearchParams(location.search); return { recording: q.get("r"), at: q.has("t") ? Number(q.get("t")) : null }; };
 
 export function MeetingPage({ id }: { id: string }) {
+  const tr = useT(), { t } = tr;
   const [meeting, setMeeting] = useState<MeetingDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [pick, setPick] = useState<string | null>(null);
+  const [pick, setPick] = useState<string | null>(() => wanted().recording);
   const [renaming, setRenaming] = useState(false);
   const [details, setDetails] = useState(false);
   const closeDetails = useCallback(() => setDetails(false), []);
+  const [notes, setNotes] = useState<string | null>(null);   // as text, once there are any: what Copy notes copies
+  const [sharing, setSharing] = useState(false);
 
   const load = useCallback(async () => {
     await api.meetings.get(id).then(setMeeting, (e: Error) => setError(e.message));
@@ -25,56 +37,80 @@ export function MeetingPage({ id }: { id: string }) {
   };
 
   const removeRecording = async (recordingId: string) => {
-    if (!confirm("Delete this recording, its transcript and audio? This can't be undone.")) return;
+    if (!confirm(t("delete_recording_ask"))) return;
     await api.recordings.delete(recordingId).then(() => { setPick(null); void load(); }, (e: Error) => setError(e.message));
   };
   const removeMeeting = async () => {
-    const n = meeting?.recordings.length ?? 0;
-    if (!confirm(`Delete this meeting${n ? ` and its ${n > 1 ? `${n} recordings` : "recording"} (transcripts and audio)` : ""}? This can't be undone.`)) return;
+    if (!confirm(t("delete_meeting_ask"))) return;
     await api.meetings.delete(id).then(() => navigate(list()), (e: Error) => setError(e.message));
   };
 
-  if (error) return <Frame><p className="error">{error}</p></Frame>;
-  if (!meeting) return <Frame><p className="muted">Loading…</p></Frame>;
+  useEffect(() => {
+    if (meeting) document.title = `${meetingName(tr, meeting)} · Recordem`;
+    return () => { document.title = "Recordem"; };
+  }, [meeting, tr]);
+
+  if (error) return <Frame><p className="notice error">{error}</p></Frame>;
+  if (!meeting) return <Frame><Loading /></Frame>;
   const rec = meeting.recordings.find((r) => r.id === pick) ?? meeting.recordings.at(-1);
 
   return (
     <Frame>
-      <div className="meeting-head">
-        <div className="title-row">
-          <Title meeting={meeting} editing={renaming} setEditing={setRenaming} onSaved={(m) => setMeeting({ ...meeting, ...m })} />
-          <Menu label="Meeting actions">
-            {(close) => (
-              <>
-                <button role="menuitem" onClick={() => { close(); setRenaming(true); }}>Rename</button>
-                {rec && <button role="menuitem" onClick={() => { close(); setDetails(true); }}>Recording details</button>}
-                {meeting.recordings.length > 1 && rec && (
-                  <>
-                    <hr />
-                    <p className="menu-label">Recording at {time(rec.started_at)}</p>
-                    <button role="menuitem" onClick={() => { close(); void split(rec.id); }}>Move to its own meeting</button>
-                    <button role="menuitem" className="danger" onClick={() => { close(); void removeRecording(rec.id); }}>Delete this recording…</button>
-                  </>
-                )}
-                <hr />
-                <button role="menuitem" className="danger" onClick={() => { close(); void removeMeeting(); }}>Delete meeting…</button>
-              </>
-            )}
-          </Menu>
+      <main className="meeting">
+        <div className="meeting-head">
+          <div>
+            <Title meeting={meeting} editing={renaming} setEditing={setRenaming} onSaved={(m) => setMeeting({ ...meeting, ...m })} />
+            <p>{[tr.day(meeting.starts_at), tr.time(meeting.starts_at), duration(meeting.starts_at, meeting.ends_at), callApp(meeting.call_key)].filter(Boolean).join(", ")}</p>
+          </div>
+          <div className="acts">
+            {notes && <CopyButton text={notes} label={t("copy_notes")} />}
+            {rec?.owner === subject() && <button className="btn btn-primary" onClick={() => setSharing(true)}><Icon name="share" />{t("share")}</button>}
+            <Menu label={t("meeting_actions")}>
+              {(close) => (
+                <>
+                  <button role="menuitem" onClick={() => { close(); setRenaming(true); }}>{t("rename")}</button>
+                  {rec && <button role="menuitem" onClick={() => { close(); setDetails(true); }}>{t("details")}</button>}
+                  {meeting.recordings.length > 1 && rec && (
+                    <>
+                      <hr />
+                      <p className="menu-label">{t("recording_at", { time: tr.time(rec.started_at) })}</p>
+                      <button role="menuitem" onClick={() => { close(); void split(rec.id); }}>{t("move_out")}</button>
+                      <button role="menuitem" onClick={() => { close(); void removeRecording(rec.id); }}>{t("delete_recording")}</button>
+                    </>
+                  )}
+                  <hr />
+                  <button role="menuitem" onClick={() => { close(); void removeMeeting(); }}>{t("delete_meeting")}</button>
+                </>
+              )}
+            </Menu>
+          </div>
         </div>
-        <p className="muted">
-          {[day(new Date(meeting.starts_at)), time(meeting.starts_at), duration(meeting.starts_at, meeting.ends_at), callApp(meeting.call_key)].filter(Boolean).join(" · ")}
-        </p>
         {meeting.recordings.length > 1 && rec && (
-          <div className="segmented" role="tablist" aria-label="Recordings">
+          <div className="segmented" role="tablist" aria-label={t("recordings")}>
             {meeting.recordings.map((r) => (
-              <button key={r.id} role="tab" aria-selected={r.id === rec.id} onClick={() => setPick(r.id)}>{time(r.started_at)}</button>
+              <button key={r.id} role="tab" aria-selected={r.id === rec.id} onClick={() => setPick(r.id)}>{tr.time(r.started_at)}</button>
             ))}
           </div>
         )}
-      </div>
-      {rec ? <RecordingView key={rec.id} rec={rec} onChange={load} details={details} onCloseDetails={closeDetails} /> : <p className="muted">No recording for this meeting yet.</p>}
+        {rec
+          ? <RecordingView key={rec.id} rec={rec} title={meetingName(tr, meeting)} onChange={load} onNotes={setNotes} details={details} onCloseDetails={closeDetails} />
+          : <p className="t2">{t("no_recording")}</p>}
+        {sharing && rec && <ShareDialog recording={rec.id} onClose={() => setSharing(false)} />}
+      </main>
     </Frame>
+  );
+}
+
+/** Says it copied only when it did. */
+function CopyButton({ text, label }: { text: string; label: string }) {
+  const { t } = useT();
+  const [state, setState] = useState<"idle" | "done" | "failed">("idle");
+  const copy = () => navigator.clipboard.writeText(text).then(() => setState("done"), () => setState("failed"));
+  useEffect(() => { if (state === "idle") return; const x = setTimeout(() => setState("idle"), 2500); return () => clearTimeout(x); }, [state]);
+  return (
+    <button className="btn" onClick={copy} title={state === "failed" ? t("copy_failed") : undefined}>
+      <Icon name={state === "done" ? "check" : state === "failed" ? "alert" : "copy"} />{state === "done" ? t("copied") : label}
+    </button>
   );
 }
 
@@ -98,7 +134,7 @@ function Menu({ label, children }: { label: string; children: (close: () => void
   const box = useDismiss(open, useCallback(() => setOpen(false), []));
   return (
     <div className="menu" ref={box}>
-      <button className="ghost icon" aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>⋯</button>
+      <button className="btn btn-icon" aria-label={label} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}><Icon name="more" /></button>
       {open && <div className="menu-pop" role="menu">{children(() => setOpen(false))}</div>}
     </div>
   );
@@ -108,6 +144,7 @@ function Menu({ label, children }: { label: string; children: (close: () => void
 function Title({ meeting, editing, setEditing, onSaved }: {
   meeting: MeetingDetail; editing: boolean; setEditing: (on: boolean) => void; onSaved: (m: Partial<MeetingDetail>) => void;
 }) {
+  const tr = useT();
   const [error, setError] = useState<string | null>(null);
   const save = async (value: string) => {
     setEditing(false);
@@ -117,34 +154,23 @@ function Title({ meeting, editing, setEditing, onSaved }: {
   };
   if (editing) {
     return (
-      <input className="title-input" autoFocus defaultValue={meeting.title ?? ""} placeholder="Untitled meeting" maxLength={200}
+      <input className="title-input" autoFocus defaultValue={meeting.title ?? ""} placeholder={tr.t("untitled")} aria-label={tr.t("rename")} maxLength={200}
         onBlur={(e) => save(e.currentTarget.value)}
         onKeyDown={(e) => { if (e.key === "Enter") e.currentTarget.blur(); if (e.key === "Escape") setEditing(false); }} />
     );
   }
   return (
     <>
-      <h1 className="title" title="Rename" onClick={() => setEditing(true)}>{meeting.title || <span className="muted">Untitled meeting</span>}</h1>
-      {error && <p className="error small">{error}</p>}
+      <h1 className="title" title={tr.t("rename")} onClick={() => setEditing(true)}>{meetingName(tr, meeting)}</h1>
+      {error && <p className="hint warn error">{error}</p>}
     </>
   );
 }
 
-function Frame({ children }: { children: React.ReactNode }) {
-  return (
-    <div className="shell">
-      <header className="top">
-        <a className="brand" {...link("/")}><span className="dot" /> Recordem</a>
-        <a className="muted small" {...link(list())}>← All meetings</a>
-      </header>
-      <main className="meeting">{children}</main>
-    </div>
-  );
-}
-
-function RecordingView({ rec, onChange, details, onCloseDetails }: {
-  rec: Recording; onChange: () => void; details: boolean; onCloseDetails: () => void;
+function RecordingView({ rec, title, onChange, onNotes, details, onCloseDetails }: {
+  rec: Recording; title: string; onChange: () => void; onNotes: (text: string | null) => void; details: boolean; onCloseDetails: () => void;
 }) {
+  const tr = useT(), { t: say } = tr;
   const [t, setT] = useState<Transcript | null>(null);
   const [missing, setMissing] = useState(false);
   const [notes, setNotes] = useState<Notes | null>(null);
@@ -152,7 +178,11 @@ function RecordingView({ rec, onChange, details, onCloseDetails }: {
   const [chosen, setTrack] = useState<"mix" | "mic_hq" | null>(null);
   const track = chosen ?? (rec.tracks.some((x) => x.kind === "mix") ? "mix" : rec.tracks[0]?.kind ?? null);
   const [src, setSrc] = useState<string | null>(null);
-  const [now, setNow] = useState(-1);
+  const [at, setAt] = useState(0);            // the player, ms
+  const [played, setPlayed] = useState(false);   // it was used: a line is the current one only then
+  const [playing, setPlaying] = useState(false);
+  const [length, setLength] = useState(0);    // of the audio, ms
+  const [person, setPerson] = useState<string | null>(null);   // only what this voice said
   const [stopping, setStopping] = useState(false);
   const [people, setPeople] = useState<Participants | null>(rec.participants ?? null);
   const audio = useRef<HTMLAudioElement>(null);
@@ -235,53 +265,96 @@ function RecordingView({ rec, onChange, details, onCloseDetails }: {
   useEffect(() => { if (live && follow.current) bottom.current?.scrollIntoView({ block: "end", behavior: "smooth" }); }, [live, t?.segments.length]);
 
   const segs = t?.segments ?? [];
-  const seek = (s: Segment) => { const a = audio.current; if (!a) return; a.currentTime = s.start_ms / 1000; void a.play(); };
-  const onTime = () => {
-    const ms = (audio.current?.currentTime ?? 0) * 1000;
-    setNow(segs.findLastIndex((s) => s.start_ms <= ms));
-  };
-  const stop = async () => { setStopping(true); await api.recordings.stop(rec.id); };
   const names = t?.speakers ?? [];
+  const now = played ? segs.findLastIndex((s) => s.start_ms <= at) : -1;
+  const seek = (ms: number) => {
+    setAt(ms); setPlayed(true);
+    const a = audio.current;
+    if (a) { a.currentTime = ms / 1000; void a.play().catch(() => {}); }
+  };
+  const toggle = () => { const a = audio.current; if (!a) return; if (a.paused) { setPlayed(true); void a.play().catch(() => {}); } else a.pause(); };
+  // The moment a search result is about: on screen, not played.
+  const sought = useRef(wanted().recording === rec.id ? wanted().at : null);
+  useEffect(() => {
+    if (sought.current === null || !segs.length) return;
+    const ms = sought.current, i = segs.findLastIndex((s) => s.start_ms <= ms);
+    sought.current = null;
+    setAt(ms); setPlayed(true);
+    if (audio.current) audio.current.currentTime = ms / 1000;
+    requestAnimationFrame(() => document.querySelector(`[data-line="${i}"]`)?.scrollIntoView({ block: "center" }));
+  }, [segs]);
+  const stop = async () => { setStopping(true); await api.recordings.stop(rec.id).catch(() => setStopping(false)); };
   // A voice of the other side gets a name by hand; null takes it back to "Speaker N".
   const rename = async (label: string, name: string | null) => {
     setT(await api.recordings.nameSpeaker(rec.id, { label, name }));
   };
   const me = names.find((n) => n.label === "mic")?.name;
 
+  // Each voice: its name, its color (yours is always the first), when it spoke. The ones who spoke most come first.
+  const tracks = useMemo<Track[]>(() => {
+    const by = new Map<string, Segment[]>();
+    for (const s of segs) by.set(voiceOf(s), [...(by.get(voiceOf(s)) ?? []), s]);
+    const color = voices([...by.keys()], "mic");
+    const spoke = (ss: Segment[]) => ss.reduce((n, s) => n + s.end_ms - s.start_ms, 0);
+    return [...by].sort(([, a], [, b]) => spoke(b) - spoke(a)).map(([key, ss]) =>
+      ({ key, name: speakerName(say, ss[0]!, segs, names), voice: color.get(key)!, spans: ss.map((s) => ({ start: s.start_ms, end: s.end_ms })) }));
+  }, [segs, names, say]);
+  const color = (s: Segment) => tracks.find((x) => x.key === voiceOf(s))?.voice ?? "";
+  const total = Math.max(length, segs.at(-1)?.end_ms ?? 0, 1);
+  // Listed by the call app and without a line, once every voice has a name: until then, one of those may be theirs.
+  const known = segs.length > 0 && segs.every((s) => (s.channel === "mic" ? me : names.some((n) => n.label === s.speaker)));
+  const silent = known ? rec.attendees.filter((a) => a !== me && !names.some((n) => n.name === a)) : [];
+  const owner: Owner = (o) => (/^(mic|system(:|$))/.test(o) ? speakerName(say, o === "mic" ? { channel: "mic" } : { channel: "system", speaker: o }, segs, names) : o);
+
+  const copied = notes && !live ? notesText(say, title, notes, owner) : null;
+  useEffect(() => { onNotes(copied); return () => onNotes(null); }, [copied, onNotes]);
+  const soon = !notes && !live && rec.transcript === "final" && !!rec.ended_at && Date.now() - new Date(rec.ended_at).getTime() < 10 * 60_000;
+
   return (
     <>
       {live && (
         <div className="live-bar">
-          <span className="badge live">● Recording</span>
-          <span className="muted">The transcript is a draft until the call ends.</span>
-          {!rec.ended_at && <button className="ghost small" disabled={stopping} onClick={stop}>{stopping ? "Asked to stop…" : "Stop recording"}</button>}
+          <span className="badge badge-rec"><span className="dot live" />{say("recording")}</span>
+          <span className="t2 sm grow">{say("draft")}</span>
+          {!rec.ended_at && <button className="btn btn-sm" disabled={stopping} onClick={stop}>{stopping ? say("stop_asked") : say("stop_recording")}</button>}
           {people && people.people.length > 0 && <InCall p={people} />}
         </div>
       )}
-      {src && (
-        <div className="player">
-          <audio ref={audio} src={src} controls preload="metadata" onTimeUpdate={onTime} onLoadedMetadata={onLoaded} />
-          {rec.tracks.length > 1 && (
-            <select value={track ?? ""} onChange={(e) => setTrack(e.target.value as "mix" | "mic_hq")} aria-label="Audio track">
-              {rec.tracks.map((x) => <option key={x.kind} value={x.kind}>{x.kind === "mix" ? "Whole call" : "My voice (high quality)"}</option>)}
-            </select>
-          )}
-        </div>
+      {soon && <p><span className="badge">{say("notes_soon")}</span></p>}
+      {notes && <NotesView t={say} notes={notes} owner={owner} />}
+      {src && <audio ref={audio} src={src} preload="metadata" onTimeUpdate={(e) => { if (played) setAt(e.currentTarget.currentTime * 1000); }}
+        onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)}
+        onLoadedMetadata={(e) => { if (Number.isFinite(e.currentTarget.duration)) setLength(e.currentTarget.duration * 1000); onLoaded(); }} />}
+      {!live && tracks.length > 0 && (
+        <Timeline t={say} tracks={tracks} total={total} at={src ? at : undefined} picked={person} onSeek={src ? seek : undefined}
+          onPick={(k) => setPerson((p) => (p === k ? null : k))}
+          head={src && (
+            <>
+              <button className="btn btn-primary btn-sm" onClick={toggle}><Icon name={playing ? "pause" : "play"} />{say(playing ? "pause" : "play")}</button>
+              <span className="t2 sm grow hintline">{say("timeline_hint")}</span>
+              {rec.tracks.length > 1 && (
+                <select className="select" value={track ?? ""} onChange={(e) => setTrack(e.target.value as "mix" | "mic_hq")} aria-label={say("audio_track")}>
+                  {rec.tracks.map((x) => <option key={x.kind} value={x.kind}>{say(x.kind === "mix" ? "track_mix" : "track_mine")}</option>)}
+                </select>
+              )}
+              <span className="t2 sm">{clock(at)} / {clock(total)}</span>
+            </>
+          )} />
       )}
-      {notes && <NotesView n={notes} t={t} />}
-      <Participants rec={rec} t={t} />
+      {!live && silent.length > 0 && <p className="t2 sm silent">{say("silent", { names: tr.names(silent) })}</p>}
       {details && <Details rec={rec} t={t} notes={notes} onClose={onCloseDetails} />}
-      {missing && !live && <p className="muted">No transcript for this recording.</p>}
-      <ol className="transcript">
-        {turns(segs, names).map(({ s, i, who, same, asides }) => {
+      {missing && !live && <p className="t2">{say("no_transcript")}</p>}
+      {person && <p className="only"><span className="t2 sm">{say("only_person", { name: tracks.find((x) => x.key === person)?.name ?? "" })}</span><button className="link sm" onClick={() => setPerson(null)}>{say("show_all")}</button></p>}
+      <ol className="lines transcript">
+        {turns(segs.map((s, i) => ({ s, i })).filter(({ s }) => !person || voiceOf(s) === person), (s) => speakerName(say, s, segs, names)).map(({ s, i, who, same, asides }) => {
           const nameable = s.channel === "system" && !!s.speaker && !live;
           return (
-            <li key={i} className={`${s.channel}${i === now ? " now" : ""}${same ? " cont" : ""}`}>
+            <li key={i} data-line={i} className={`line ${color(s)}${i === now ? " is-now" : ""}${same ? " cont" : ""}`}>
               {!same && (nameable
                 ? <NamePicker who={who} named={names.find((n) => n.label === s.speaker)} people={rec.attendees.filter((a) => a !== me)}
                     taken={names.filter((n) => n.label !== s.speaker).map((n) => n.name)} onPick={(name) => rename(s.speaker!, name)} />
                 : <span className="who">{who}</span>)}
-              <button className="ts" onClick={() => seek(s)} disabled={!src} title="Play from here">{clock(s.start_ms)}</button>
+              <button className="at" onClick={() => seek(s.start_ms)} disabled={!src} title={say("play_from", { time: clock(s.start_ms) })}>{clock(s.start_ms)}</button>
               <p>{s.text}{asides.map((a) => <span key={a.i} className="aside"> {a.who}: {a.s.text}</span>)}</p>
             </li>
           );
@@ -296,17 +369,18 @@ type Row = { s: Segment; i: number; who: string; same: boolean; asides: { s: Seg
 
 /** The transcript as turns. A short "yeah" or "mm-hmm" from someone else while one person is talking goes along with
  * that person's line instead of cutting their turn in three. */
-function turns(segs: Segment[], names: SpeakerName[]): Row[] {
-  const who = segs.map((s) => speakerName(s, segs, names));
+function turns(lines: { s: Segment; i: number }[], name: (s: Segment) => string): Row[] {
+  const segs = lines.map((l) => l.s);
+  const who = segs.map(name);
   const short = (s: Segment) => s.end_ms - s.start_ms <= 2_000 && s.text.trim().split(/\s+/).length <= 4;
   const rows: Row[] = [];
-  segs.forEach((s, i) => {
+  lines.forEach(({ s, i: line }, i) => {
     const last = rows.at(-1);
     if (last && who[i] !== last.who && short(s)) {
       const next = segs.findIndex((x, j) => j > i && !(who[j] !== last.who && short(x)));
-      if (next !== -1 && who[next] === last.who) { last.asides.push({ s, i, who: who[i] }); return; }
+      if (next !== -1 && who[next] === last.who) { last.asides.push({ s, i: line, who: who[i]! }); return; }
     }
-    rows.push({ s, i, who: who[i], same: last?.who === who[i], asides: [] });
+    rows.push({ s, i: line, who: who[i]!, same: last?.who === who[i], asides: [] });
   });
   return rows;
 }
@@ -316,6 +390,7 @@ function turns(segs: Segment[], names: SpeakerName[]): Row[] {
 function NamePicker({ who, named, people, taken, onPick }: {
   who: string; named: SpeakerName | undefined; people: string[]; taken: string[]; onPick: (name: string | null) => void;
 }) {
+  const { t } = useT();
   const [open, setOpen] = useState(false);
   const close = useCallback(() => setOpen(false), []);
   const box = useDismiss(open, close);
@@ -323,22 +398,22 @@ function NamePicker({ who, named, people, taken, onPick }: {
   const order = [...people].sort((a, b) => Number(taken.includes(a)) - Number(taken.includes(b)));
   return (
     <div className="picker who" ref={box}>
-      <button className="who" title="Name this voice" aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>{who}</button>
+      <button className="who" title={t("voice_name")} aria-haspopup="menu" aria-expanded={open} onClick={() => setOpen((o) => !o)}>{who}</button>
       {open && (
         <div className="menu-pop" role="menu">
-          <p className="menu-label">Who is this voice?</p>
+          <p className="menu-label">{t("voice_who")}</p>
           {order.map((p) => (
             <button key={p} role="menuitemradio" aria-checked={p === named?.name} onClick={() => pick(p)}>
-              {p}{p === named?.name ? " ✓" : taken.includes(p) && <span className="muted small"> · another voice</span>}
+              {p}{p === named?.name ? " ✓" : taken.includes(p) && <span className="t2 sm"> ({t("voice_other")})</span>}
             </button>
           ))}
           {order.length > 0 && <hr />}
-          <input className="picker-input" autoFocus={order.length === 0} placeholder="Someone else…" maxLength={120}
+          <input className="input" autoFocus={order.length === 0} placeholder={t("voice_else")} aria-label={t("voice_else")} maxLength={120}
             onKeyDown={(e) => { if (e.key === "Enter" && e.currentTarget.value.trim()) pick(e.currentTarget.value.trim()); }} />
           {named && (
             <>
               <hr />
-              <button role="menuitem" onClick={() => pick(null)}>Remove the name</button>
+              <button role="menuitem" onClick={() => pick(null)}>{t("voice_clear")}</button>
             </>
           )}
         </div>
@@ -347,94 +422,43 @@ function NamePicker({ who, named, people, taken, onPick }: {
   );
 }
 
-/** Who was there and how long each spoke. */
-function Participants({ rec, t }: { rec: Recording; t: Transcript | null }) {
-  const segs = t?.segments ?? [];
-  const names = t?.speakers ?? [];
-  const me = names.find((n) => n.label === "mic")?.name;
-  const talk = new Map<string, number>();
-  for (const s of segs) {
-    const who = s.channel === "mic" ? (me ?? "You") : speakerName(s, segs, names);
-    talk.set(who, (talk.get(who) ?? 0) + s.end_ms - s.start_ms);
-  }
-  // Everyone listed, the ones who spoke most first; then voices nobody could be named for.
-  const people = [...new Set([...rec.attendees, ...talk.keys()])].sort((a, b) => (talk.get(b) ?? 0) - (talk.get(a) ?? 0));
-  if (people.length === 0) return null;
-  // Someone without a line may be a voice that has no name yet.
-  const known = !!t && segs.every((s) => (s.channel === "mic" ? me : names.some((n) => n.label === s.speaker)));
-  return (
-    <section className="facts">
-      <h3>Participants</h3>
-      <ul className="people">
-        {people.map((p) => (
-          <li key={p} className={talk.has(p) || !known ? undefined : "silent"}>
-            <span>{p}{p === me && <span className="muted"> (you)</span>}</span>
-            {(talk.has(p) || known) && <span className="muted small">{talk.has(p) ? clock(talk.get(p)!) : "didn't speak"}</span>}
-          </li>
-        ))}
-      </ul>
-    </section>
-  );
-}
-
 /** How the recording was made, in a dialog the meeting's menu opens. */
 function Details({ rec, t, notes, onClose }: { rec: Recording; t: Transcript | null; notes: Notes | null; onClose: () => void }) {
+  const tr = useT(), { t: say } = tr;
   const box = useRef<HTMLDialogElement>(null);
   useEffect(() => { box.current?.showModal(); }, []);
   const segs = t?.segments ?? [];
   const names = t?.speakers ?? [];
   const languages = [...new Set(segs.map((s) => s.language).filter(Boolean))];
   const facts: [string, string | null | undefined][] = [
-    ["Recorded", [time(rec.started_at), rec.ended_at && time(rec.ended_at)].filter(Boolean).join(" – ")],
-    ["Recorded by", rec.user],
-    ["Their reference", rec.ref],
-    ["Failed", rec.failed && `${rec.failed.reason}${rec.failed.message ? `: ${rec.failed.message}` : ""}`],
-    ["Transcript", t && [t.status, languages.join(", ") || t.language, `${segs.length} lines`].filter(Boolean).join(" · ")],
-    ["Speech to text", t?.model],
-    ["Voices named", names.filter((n) => n.label !== "mic").map((n) => `${n.name} (${n.source}${n.confidence != null ? ` ${Math.round(n.confidence * 100)}%` : ""})`).join(", ") || null],
-    ["Notes", notes && [notes.model, notes.language].filter(Boolean).join(" · ")],
+    [say("d_recorded"), [tr.time(rec.started_at), rec.ended_at && tr.time(rec.ended_at)].filter(Boolean).join(" – ")],
+    [say("d_by"), rec.user],
+    [say("d_ref"), rec.ref],
+    [say("d_failed"), rec.failed && `${rec.failed.reason}${rec.failed.message ? `: ${rec.failed.message}` : ""}`],
+    [say("d_transcript"), t && [t.status, languages.join(", ") || t.language, tr.tn("d_lines", segs.length)].filter(Boolean).join(", ")],
+    [say("d_stt"), t?.model],
+    [say("d_voices"), names.filter((n) => n.label !== "mic").map((n) => `${n.name} (${n.source}${n.confidence != null ? ` ${Math.round(n.confidence * 100)}%` : ""})`).join(", ") || null],
+    [say("d_notes"), notes && [notes.model, notes.language].filter(Boolean).join(", ")],
   ];
   return (
-    <dialog ref={box} className="details" onClose={onClose} onClick={(e) => { if (e.target === box.current) box.current.close(); }}>
-      <h3>Recording details</h3>
+    <dialog ref={box} className="dialog" aria-label={say("details")} onClose={onClose} onClick={(e) => { if (e.target === box.current) box.current.close(); }}>
+      <h2>{say("details")}</h2>
       <dl>{facts.filter(([, v]) => v).map(([k, v]) => <div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
-      <button className="ghost small" onClick={() => box.current?.close()}>Close</button>
+      <div className="dialog-acts"><button className="btn" onClick={() => box.current?.close()}>{say("close")}</button></div>
     </dialog>
-  );
-}
-
-/** The summary, who does what next, and the topics, folded. */
-function NotesView({ n, t }: { n: Notes; t: Transcript | null }) {
-  const who = (owner: string) => (owner.startsWith("system:") ? speakerName({ channel: "system", speaker: owner }, t?.segments ?? [], t?.speakers) : owner);
-  return (
-    <section className="notes">
-      <p>{n.summary}</p>
-      {n.action_items.length > 0 && (
-        <>
-          <h3>Action items</h3>
-          <ul>{n.action_items.map((a, i) => <li key={i}>{a.text}{a.owner && <span className="muted"> — {who(a.owner)}</span>}</li>)}</ul>
-        </>
-      )}
-      {n.topics.length > 0 && <h3>Topics</h3>}
-      {n.topics.map((t, i) => (
-        <details key={i}>
-          <summary>{t.title}</summary>
-          <ul>{t.points.map((p, j) => <li key={j}>{p}</li>)}</ul>
-        </details>
-      ))}
-    </section>
   );
 }
 
 /** Who the call app shows in the call, the ones speaking first. */
 function InCall({ p }: { p: Participants }) {
+  const { t } = useT();
   const people = [...p.people].sort((a, b) => Number(b.speaking) - Number(a.speaking));
   return (
-    <p className="in-call muted small">
+    <p className="in-call t2 sm">
       {people.map((x, i) => (
         <span key={i}>
           {i > 0 && ", "}
-          <span className={p.visible && x.speaking ? "speaking" : undefined}>{x.self ? `${x.name} (you)` : x.name}</span>
+          <span className={p.visible && x.speaking ? "speaking" : undefined}>{x.self ? t("you") : x.name}</span>
         </span>
       ))}
     </p>

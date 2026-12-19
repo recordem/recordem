@@ -225,8 +225,8 @@
 .rc .meeting-head p { color: var(--text-2); }
 .rc .meeting-head p::first-letter { text-transform: uppercase; }
 .rc .notes { display: grid; gap: var(--space-1h); }
-.rc .notes h3 { font-size: var(--text-sm); line-height: var(--lh-sm); font-weight: var(--weight-bold); color: var(--text-2); margin-top: var(--space-3); }
-.rc .notes h3:first-child { margin-top: 0; }
+.rc .notes :is(h2, h3) { font-size: var(--text-sm); line-height: var(--lh-sm); font-weight: var(--weight-bold); color: var(--text-2); margin-top: var(--space-3); }
+.rc .notes :is(h2, h3):first-child { margin-top: 0; }
 .rc .notes ul { list-style: none; display: grid; gap: var(--space-1); }
 .rc .notes li { padding-left: var(--space-4); position: relative; }
 .rc .notes li::before { content: ""; position: absolute; left: 3px; top: 0.62em; width: 5px; height: 5px; border-radius: 50%; background: var(--line-strong); }

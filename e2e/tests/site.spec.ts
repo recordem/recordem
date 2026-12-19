@@ -1,4 +1,4 @@
-import { expect, test } from "../fixtures";
+import { expect, signOut, test } from "../fixtures";
 
 const SITE = "http://localhost:39415";
 
@@ -9,8 +9,7 @@ test("the landing page offers the app to who is signed in, and signing in to who
   await expect(top.getByRole("link", { name: "Open app" })).toBeVisible();
   await expect(top.getByRole("link", { name: "Sign in" })).toHaveCount(0);
 
-  await page.getByRole("button", { name: "Sign out" }).click();
-  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+  await signOut(page);
   await site.reload();
   await expect(top.getByRole("link", { name: "Sign in" })).toBeVisible();
   await expect(top.getByRole("link", { name: "Open app" })).toHaveCount(0);

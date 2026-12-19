@@ -67,7 +67,9 @@
     "apps/web": {
       "name": "@recordem/web",
       "dependencies": {
+        "@recordem/i18n": "workspace:*",
         "@recordem/sdk": "workspace:*",
+        "@recordem/ui": "workspace:*",
         "react": "19.3.0",
         "react-dom": "19.3.0",
       },

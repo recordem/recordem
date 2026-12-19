@@ -1,75 +1,67 @@
 // How an agent (Claude, ChatGPT…) reads the same meetings: the MCP server's address, and where it goes in each app.
+import type { Key } from "@recordem/i18n";
+import { Rich } from "@recordem/ui";
 import { useState } from "react";
-import { link, list } from "./router";
+import { Frame } from "./Frame";
+import { useT } from "./i18n";
 
 const MCP = `${__MCP_URL__}/mcp`;
 
+type Step = { text: Key; href?: string; copy?: [code: string, label: Key] };
+type App = { name: string | Key; hint: Key; steps: Step[] };
+const APPS: App[] = [
+  { name: "Claude", hint: "agents_claude_hint", steps: [
+    { text: "agents_claude_1", href: "https://claude.ai/customize/connectors" }, { text: "agents_claude_2" }, { text: "agents_claude_3" }] },
+  { name: "ChatGPT", hint: "agents_chatgpt_hint", steps: [
+    { text: "agents_chatgpt_1", href: "https://chatgpt.com/plugins" }, { text: "agents_chatgpt_2" }, { text: "agents_chatgpt_3" }, { text: "agents_chatgpt_4" }] },
+  { name: "Claude Code", hint: "agents_terminal", steps: [
+    { text: "agents_code_1", copy: [`claude mcp add --transport http --scope user recordem ${MCP}`, "agents_code_1_copy"] },
+    { text: "agents_allow", copy: ["claude mcp login recordem", "agents_code_2_copy"] }] },
+  { name: "agents_cli", hint: "agents_cli_hint", steps: [
+    { text: "agents_cli_1", href: "https://nodejs.org", copy: ["npm i -g @recordem/cli", "agents_cli_1_copy"] },
+    { text: "agents_cli_2", copy: [`recordem login --server ${__API_AUDIENCE__}`, "agents_cli_2_copy"] },
+    { text: "agents_cli_3", copy: ["npx skills add recordem/recordem -g", "agents_cli_3_copy"] }] },
+  { name: "agents_other", hint: "agents_other_hint", steps: [{ text: "agents_other_1" }, { text: "agents_allow" }] },
+];
+
 export function Agents() {
+  const { t } = useT();
   return (
-    <div className="shell">
-      <header className="top">
-        <a className="brand" {...link("/")}><span className="dot" /> Recordem</a>
-        <a className="muted small" {...link(list())}>← All meetings</a>
-      </header>
+    <Frame>
       <main className="settings agents">
-        <h1>Agents</h1>
+        <h1>{t("nav_agents")}</h1>
         <section>
-          <h2>Your address</h2>
-          <p className="muted small">Add it to an assistant, and it can search your meetings and read their notes and transcripts.</p>
-          <Copy text={MCP} label="Copy the address" />
+          <h2>{t("agents_address")}</h2>
+          <p className="t2">{t("agents_address_sub")}</p>
+          <Copy text={MCP} label={t("agents_copy_address")} />
         </section>
         <section>
-          <h2>Connect</h2>
-          <div className="apps">
-            <App name="Claude" hint="Web, desktop and phone" open>
-              <li>Open <a href="https://claude.ai/customize/connectors" target="_blank" rel="noreferrer">Connectors</a>, then <b>+ Add</b> and <b>Add custom connector</b>.</li>
-              <li>Paste the address, keep what is selected, and go on until <b>Add</b>.</li>
-              <li>Click <b>Connect</b> if you see it, sign in and click <b>Allow</b>.</li>
-            </App>
-            <App name="ChatGPT" hint="Pro, Business, Enterprise and Edu">
-              <li>Open <a href="https://chatgpt.com/plugins" target="_blank" rel="noreferrer">Plugins</a>, click the plus button, then <b>Add custom MCP server</b>.</li>
-              <li>Name it Recordem, paste the address and choose <b>OAuth</b>.</li>
-              <li>Check <b>I understand and want to continue</b>, then <b>Create as a plugin</b>.</li>
-              <li>Install it, sign in and click <b>Allow</b>.</li>
-            </App>
-            <App name="Claude Code" hint="Terminal">
-              <li>Add Recordem.<Copy text={`claude mcp add --transport http --scope user recordem ${MCP}`} label="Copy the command that adds Recordem" /></li>
-              <li>Sign in and click <b>Allow</b>.<Copy text="claude mcp login recordem" label="Copy the command that signs in" /></li>
-            </App>
-            <App name="Command line and skill" hint="Terminal agents">
-              <li>Install it, with <a href="https://nodejs.org" target="_blank" rel="noreferrer">Node.js</a> 22 or newer.<Copy text="npm i -g @recordem/cli" label="Copy the command that installs the command line" /></li>
-              <li>Sign in and click <b>Allow</b>. It can also rename meetings.<Copy text={`recordem login --server ${__API_AUDIENCE__}`} label="Copy the command that signs in the command line" /></li>
-              <li>Teach your agent to use it. The installer warns that meetings hold other people’s words: choose <b>Yes</b> to go on.<Copy text="npx skills add recordem/recordem -g" label="Copy the command that adds the skill" /></li>
-            </App>
-            <App name="Another app" hint="Anything that speaks MCP">
-              <li>Add the address as a remote MCP server.</li>
-              <li>Sign in and click <b>Allow</b>.</li>
-            </App>
+          <h2>{t("agents_connect")}</h2>
+          <div className="list apps">
+            {APPS.map((a, i) => (
+              <details key={a.name} name="app" open={i === 0}>
+                <summary><b>{a.name.startsWith("agents_") ? t(a.name as Key) : a.name}</b> <span className="t2 sm">{t(a.hint)}</span></summary>
+                <ol>
+                  {a.steps.map((s, j) => <li key={j}><Rich text={t(s.text)} href={s.href} />{s.copy && <Copy text={s.copy[0]} label={t(s.copy[1])} />}</li>)}
+                </ol>
+              </details>
+            ))}
           </div>
-          <p className="muted small">In a company or school, an admin may have to add it first.</p>
+          <p className="t2 sm">{t("agents_admin")}</p>
         </section>
       </main>
-    </div>
-  );
-}
-
-/** One way to connect, folded; opening one closes the others. */
-function App({ name, hint, open, children }: { name: string; hint: string; open?: boolean; children: React.ReactNode }) {
-  return (
-    <details name="app" open={open}>
-      <summary><b>{name}</b> <span className="muted small">{hint}</span></summary>
-      <ol>{children}</ol>
-    </details>
+    </Frame>
   );
 }
 
 function Copy({ text, label }: { text: string; label: string }) {
+  const { t } = useT();
   const [done, setDone] = useState(false);
   return (
     <div className="copy">
       <code>{text}</code>
-      <button className="ghost small" aria-label={done ? "Copied" : label}
-        onClick={() => navigator.clipboard.writeText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 1500); })}>{done ? "Copied" : "Copy"}</button>
+      <button className="btn btn-sm" aria-label={done ? t("copied") : label}
+        onClick={() => navigator.clipboard.writeText(text).then(() => { setDone(true); setTimeout(() => setDone(false), 1500); }, () => {})}>{done ? t("copied") : t("copy")}</button>
     </div>
   );
 }

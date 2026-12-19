@@ -1,10 +1,16 @@
-// The timeline: a month calendar (days with meetings marked) next to the meetings of the month or of the picked day.
-import type { Meeting } from "@recordem/sdk";
+// The timeline: a month calendar (days with meetings marked) next to the meetings of the month or of the picked day, or
+// what a search found.
+import type { Translator } from "@recordem/i18n";
+import type { components, Meeting } from "@recordem/sdk";
+import { Icon } from "@recordem/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
-import { signOut } from "./auth";
-import { callApp, day, dayKey, duration, monthTitle, time } from "./format";
-import { link, navigate } from "./router";
+import { clock, dayKey, duration, meetingName, peopleLine } from "./format";
+import { Frame, Loading } from "./Frame";
+import { useT } from "./i18n";
+import { link, navigate, usePath } from "./router";
+
+type Hit = components["schemas"]["SearchHit"];
 
 async function monthMeetings(month: Date): Promise<Meeting[]> {
   const from = new Date(month.getFullYear(), month.getMonth(), 1);
@@ -20,9 +26,14 @@ async function monthMeetings(month: Date): Promise<Meeting[]> {
 }
 
 export function Home() {
-  // The month, or the day picked in it, is in the address (?on=2026-12 or ?on=2026-12-04): back and reload keep it.
-  const on = new URLSearchParams(location.search).get("on")?.match(/^\d{4}-(0[1-9]|1[0-2])(-\d\d)?$/)?.[0] ?? dayKey(new Date()).slice(0, 7);
-  const show = (on: string) => navigate(`/?on=${on}`, true);
+  const tr = useT(), { t } = tr;
+  usePath();   // back and forward change the address, and what is read from it below
+  // The month, or the day picked in it, and the search are in the address (?on=2026-12-04&q=…): back and reload keep them.
+  const params = new URLSearchParams(location.search);
+  const on = params.get("on")?.match(/^\d{4}-(0[1-9]|1[0-2])(-\d\d)?$/)?.[0] ?? dayKey(new Date()).slice(0, 7);
+  const q = params.get("q") ?? "";
+  const show = (next: { on?: string; q?: string }) =>
+    navigate(`/?${new URLSearchParams({ on: next.on ?? on, ...((next.q ?? q) && { q: next.q ?? q }) })}`, true);
   const picked = on.length > 7 ? on : null;
   const monthKey = on.slice(0, 7);
   const month = useMemo(() => new Date(`${monthKey}-01T00:00:00`), [monthKey]);
@@ -55,7 +66,7 @@ export function Home() {
       onEvent: (e) => {
         if (e.type === "transcript.live") mark(e.meeting_id, true);
         if (e.type === "recording.ended" || e.type === "transcript.final") mark(e.meeting_id, false);
-        if (e.type === "recording.created" || e.type === "transcript.final" || e.type === "recording.deleted" || e.type === "meeting.updated" || e.type === "meeting.deleted") load();
+        if (["recording.created", "transcript.final", "transcript.speakers", "recording.deleted", "meeting.updated", "meeting.deleted"].includes(e.type)) load();
       },
     });
     return () => ctl.abort();
@@ -66,8 +77,8 @@ export function Home() {
   const anyLive = !!items?.some(isLive);
   useEffect(() => {
     if (!anyLive) return;
-    const t = setInterval(load, 60_000);
-    return () => clearInterval(t);
+    const timer = setInterval(load, 60_000);
+    return () => clearInterval(timer);
   }, [anyLive, load]);
 
   const byDay = useMemo(() => {
@@ -78,84 +89,164 @@ export function Home() {
     }
     return m;
   }, [items]);
-
   const days = [...byDay.keys()].filter((k) => !picked || k === picked);
 
   return (
-    <div className="shell">
-      <header className="top">
-        <a className="brand" {...link("/")}><span className="dot" /> Recordem</a>
-        <nav className="top-actions">
-          <a className="muted small" {...link("/agents")}>Agents</a>
-          <a className="muted small" {...link("/settings")}>Settings</a>
-          <button className="ghost small" onClick={signOut}>Sign out</button>
-        </nav>
-      </header>
+    <Frame back={false}>
       <div className="home">
         <aside>
-          <Calendar month={month} counts={byDay} picked={picked}
-            onMonth={(d) => show(dayKey(d).slice(0, 7))}
-            onPick={(k) => show(k === picked ? monthKey : k)} />
+          <Calendar month={month} counts={byDay} picked={picked} tr={tr}
+            onMonth={(d) => show({ on: dayKey(d).slice(0, 7), q: "" })}
+            onPick={(k) => show({ on: k === picked ? monthKey : k, q: "" })} />
         </aside>
         <main>
-          {error && <p className="error">{error}</p>}
-          {!items && !error && <p className="muted">Loading…</p>}
-          {items && !days.length && (
-            <div className="empty">
-              <p>No meetings {picked ? "on this day" : `in ${monthTitle(month)}`}.</p>
-              <p className="muted">Recordings from the desktop recorder show up here as soon as a call starts.</p>
+          <SearchBox value={q} onChange={(q) => show({ q })} />
+          {q ? <Results q={q} /> : (
+            <div className="days">
+              {error && <p className="notice error">{error}</p>}
+              {!items && !error && <Loading />}
+              {items && !days.length && (
+                <div className="empty">
+                  <b>{picked ? t("none_day") : t("none_month", { month: tr.month(month) })}</b>
+                  <p>{t("none_sub")}</p>
+                  {!items.length && <a className="btn" href="https://github.com/recordem/recordem/releases/latest">{t("get_app")}</a>}
+                </div>
+              )}
+              {days.map((k) => (
+                <section key={k}>
+                  <h2 className="day-label">{tr.day(new Date(`${k}T12:00:00`))}</h2>
+                  <ul className="list meetings">
+                    {byDay.get(k)!.map((m) => (
+                      <li key={m.id}>
+                        <a className="row" {...link(`/m/${m.id}`)}>
+                          <span className="when">{tr.time(m.starts_at)}</span>
+                          <span className="main">
+                            <b>{meetingName(tr, m)}</b>
+                            {m.title && m.people.length > 0 && <span>{peopleLine(tr, m.people)}</span>}
+                          </span>
+                          {isLive(m)
+                            ? <span className="badge badge-rec"><span className="dot live" />{t("recording")}</span>
+                            : <span className="t2 sm long">{duration(m.starts_at, m.ends_at)}</span>}
+                        </a>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              ))}
             </div>
           )}
-          {days.map((k) => (
-            <section key={k} className="day">
-              <h2>{day(new Date(`${k}T12:00:00`))}</h2>
-              <ul className="meetings">
-                {byDay.get(k)!.map((m) => (
-                  <li key={m.id}>
-                    <a {...link(`/m/${m.id}`)}>
-                      <span className="when">{time(m.starts_at)}</span>
-                      <span className="what">
-                        <b>{m.title || "Untitled meeting"}</b>
-                        <span className="muted">{[callApp(m.call_key), duration(m.starts_at, m.ends_at)].filter(Boolean).join(" · ")}</span>
-                      </span>
-                      {isLive(m) && <span className="badge live">● Live</span>}
-                    </a>
-                  </li>
-                ))}
-              </ul>
-            </section>
-          ))}
         </main>
       </div>
-    </div>
+    </Frame>
   );
 }
 
-function Calendar(p: { month: Date; counts: Map<string, Meeting[]>; picked: string | null; onMonth: (d: Date) => void; onPick: (k: string) => void }) {
-  const first = p.month;
-  const lead = (first.getDay() + 6) % 7;                 // weeks start on Monday
+/** Searches a moment after the last key, and at once on Enter. */
+function SearchBox({ value, onChange }: { value: string; onChange: (q: string) => void }) {
+  const { t } = useT();
+  const [text, setText] = useState(value);
+  const sent = useRef(value);
+  // The address changed by other means (back, a day picked in the calendar).
+  useEffect(() => { if (value !== sent.current) { sent.current = value; setText(value); } }, [value]);
+  const send = (q: string) => { if (q !== sent.current) { sent.current = q; onChange(q); } };
+  useEffect(() => {
+    const timer = setTimeout(() => send(text.trim()), 250);
+    return () => clearTimeout(timer);
+  });
+  return (
+    <form className="search" role="search" onSubmit={(e) => { e.preventDefault(); send(text.trim()); }}>
+      <Icon name="search" />
+      <input className="input" type="text" value={text} maxLength={500} placeholder={t("search")} aria-label={t("search")} enterKeyHint="search"
+        onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { setText(""); send(""); } }} />
+      {text && <button type="button" className="btn btn-ghost btn-icon btn-sm" aria-label={t("search_clear")} onClick={() => { setText(""); send(""); }}><Icon name="close" /></button>}
+    </form>
+  );
+}
+
+/** Hits grouped by meeting, in the order the first of each came. */
+function Results({ q }: { q: string }) {
+  const tr = useT(), { t, tn } = tr;
+  const [found, setFound] = useState<{ q: string; hits: Hit[]; next: string | null } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => {
+    let wanted = true;
+    setError(null);
+    api.search({ q, limit: 50 }).then(
+      (r) => { if (wanted) setFound({ q, hits: r.items, next: r.next }); },
+      (e: Error) => { if (wanted) setError(e.message); });
+    return () => { wanted = false; };
+  }, [q]);
+  const more = async () => {
+    const r = await api.search({ q, limit: 50, cursor: found!.next! }).catch((e: Error) => { setError(e.message); return null; });
+    if (r) setFound((f) => (f?.q === q ? { q, hits: [...f.hits, ...r.items], next: r.next } : f));
+  };
+  if (error) return <p className="notice error">{error}</p>;
+  if (!found) return <Loading />;
+  if (!found.hits.length) return <div className="empty"><b>{t("search_none", { q: found.q })}</b><p>{t("search_none_sub")}</p></div>;
+  const groups = new Map<string, Hit[]>();
+  for (const h of found.hits) groups.set(h.meeting.id, [...(groups.get(h.meeting.id) ?? []), h]);
+  return (
+    <section aria-label={t("search")} aria-busy={found.q !== q}>
+      <h2 className="day-label" role="status">{found.next ? `${found.hits.length}+` : tn("results", found.hits.length)}</h2>
+      <ul className="list found">
+        {[...groups.values()].map((hits) => {
+          const m = hits[0]!.meeting;
+          const to = (h: Hit) => `/m/${m.id}${h.recording_id ? `?r=${h.recording_id}${h.segment ? `&t=${h.segment.start_ms}` : ""}` : ""}`;
+          return (
+            <li key={m.id}>
+              <a className="hit-title" {...link(to(hits[0]!))}><b>{m.title || t("untitled")}</b><span className="t2 sm">{tr.when(m.starts_at)}</span></a>
+              {hits.filter((h) => h.field !== "title").slice(0, 4).map((h, i) => (
+                <a key={i} className="hit" {...link(to(h))}>
+                  <span className="t2 sm">{h.segment ? `${clock(h.segment.start_ms)} ${h.segment.speaker === "mic" ? t("you") : h.segment.speaker_name ?? ""}` : h.field === "attendees" ? "" : t("search_in_notes")}</span>
+                  <span>{h.field === "attendees" ? t("search_in_people", { q: found.q }) : <Marked text={h.segment?.text ?? h.notes?.text ?? ""} q={found.q} />}</span>
+                </a>
+              ))}
+            </li>
+          );
+        })}
+      </ul>
+      {found.next && <button className="btn more" onClick={more}>{t("search_more")}</button>}
+    </section>
+  );
+}
+
+/** The words searched for, marked; a long text is cut around the first one. */
+function Marked({ text, q }: { text: string; q: string }) {
+  const words = [...new Set(q.match(/[\p{L}\p{N}]+/gu) ?? [])].sort((a, b) => b.length - a.length);
+  if (!words.length) return text;
+  const re = new RegExp(`(?<![\\p{L}\\p{N}])(${words.join("|")})(?![\\p{L}\\p{N}])`, "giu");
+  const at = text.search(re);
+  const from = at > 90 ? text.lastIndexOf(" ", at - 60) + 1 : 0;
+  const cut = text.slice(from, from + 220);
+  return (
+    <>{from > 0 && "… "}{cut.split(re).map((p, i) => (i % 2 ? <mark key={i}>{p}</mark> : p))}{from + 220 < text.length && " …"}</>
+  );
+}
+
+function Calendar({ month: first, counts, picked, onMonth, onPick, tr }: {
+  month: Date; counts: Map<string, Meeting[]>; picked: string | null; onMonth: (d: Date) => void; onPick: (k: string) => void; tr: Translator;
+}) {
+  const { t, tn } = tr;
+  const lead = (first.getDay() - tr.firstDay + 7) % 7;
   const total = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate();
   const today = dayKey(new Date());
-  const cells = [...Array(lead).fill(null), ...Array.from({ length: total }, (_, i) => new Date(first.getFullYear(), first.getMonth(), i + 1))];
-  const shift = (n: number) => p.onMonth(new Date(first.getFullYear(), first.getMonth() + n, 1));
+  const cells = [...Array<null>(lead).fill(null), ...Array.from({ length: total }, (_, i) => new Date(first.getFullYear(), first.getMonth(), i + 1))];
+  const shift = (n: number) => onMonth(new Date(first.getFullYear(), first.getMonth() + n, 1));
   return (
     <div className="calendar">
       <div className="cal-head">
-        <button className="ghost small" onClick={() => shift(-1)} aria-label="Previous month">‹</button>
-        <b>{monthTitle(first)}</b>
-        <button className="ghost small" onClick={() => shift(1)} aria-label="Next month">›</button>
+        <button className="btn btn-ghost btn-icon btn-sm" onClick={() => shift(-1)} aria-label={t("month_prev")}><Icon name="left" /></button>
+        <span>{tr.month(first)}</span>
+        <button className="btn btn-ghost btn-icon btn-sm" onClick={() => shift(1)} aria-label={t("month_next")}><Icon name="right" /></button>
       </div>
-      <div className="grid">
-        {["M", "T", "W", "T", "F", "S", "S"].map((d, i) => <span key={i} className="dow">{d}</span>)}
+      <div className="cal-grid">
+        {tr.weekdays().map((d, i) => <small key={i}>{d}</small>)}
         {cells.map((d, i) => {
           if (!d) return <span key={i} />;
-          const k = dayKey(d), n = p.counts.get(k)?.length ?? 0;
+          const k = dayKey(d), n = counts.get(k)?.length ?? 0;
           return (
-            <button key={i} className={`cell${n ? " has" : ""}${k === today ? " today" : ""}${k === p.picked ? " picked" : ""}`}
-              disabled={!n} onClick={() => p.onPick(k)} title={n ? `${n} meeting${n > 1 ? "s" : ""}` : undefined}>
-              {d.getDate()}
-              {n > 0 && <i />}
-            </button>
+            <button key={i} className={[n && "has", k === today && "today", k === picked && "picked"].filter(Boolean).join(" ")}
+              disabled={!n} aria-pressed={k === picked} onClick={() => onPick(k)} title={n ? tn("meetings", n) : undefined}>{d.getDate()}</button>
           );
         })}
       </div>
