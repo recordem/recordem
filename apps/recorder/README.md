@@ -84,7 +84,8 @@ texts from the same dictionaries (`src-tauri/src/i18n.rs`). It must work on macO
 **Calls back to back.** The engine lets go of a recording as soon as its audio is closed (`capture-ended`); its last live
 lines, its voices, the pass after the call and the upload go on behind the next one, one recording at a time. The app
 follows each on its own (`src-tauri/src/jobs.rs`): sends again what couldn't be sent, and looks for the notes
-(`GET /v1/recordings/{id}/notes`, less and less often) to tell when they are ready.
+(`GET /v1/recordings/{id}/notes`, less and less often) to tell when they are ready. Each recording
+keeps whose it is: with someone else signed in it is neither shown nor sent, and it goes once that person signs in again.
 
 **Dictation** (`src-tauri/src/dictation/`, `engine/src/dictation.rs`): a global shortcut (⌥ Space) held or tapped, Esc to
 give up, and the text goes in where the cursor is, through the clipboard, which is put back. The live model writes it and
