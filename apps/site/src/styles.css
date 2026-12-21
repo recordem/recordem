@@ -131,3 +131,30 @@ body { margin: 0; background: var(--bg); }
 .site .suggest { position: fixed; z-index: 50; left: 50%; bottom: var(--space-4); transform: translateX(-50%); display: flex; align-items: center; gap: var(--space-2); width: max-content; max-width: calc(100% - 32px); padding: var(--space-2) var(--space-2) var(--space-2) var(--space-4); border-radius: var(--radius-lg); background: var(--surface-float); box-shadow: var(--shadow-3); font-size: 14px; line-height: 19px; }
 .site .suggest p { flex: 1 1 auto; margin-right: var(--space-2); }
 .site .suggest .btn { flex: none; }
+
+/* Between the two products, at the top */
+.site .brand { display: flex; align-items: center; gap: var(--space-5); min-width: 0; }
+.site .products { display: inline-flex; padding: 3px; border-radius: var(--radius-full); background: var(--surface-2); }
+.site .products a { padding: 5px 12px; border-radius: var(--radius-full); color: var(--text-2); font-size: 14px; font-weight: var(--weight-medium); text-decoration: none; white-space: nowrap; }
+.site .products a:hover { color: var(--text); }
+.site .products a[aria-current] { background: var(--surface); color: var(--text); box-shadow: var(--shadow-1); }
+/* Too narrow for the word and the switch: the mark alone, still named by the link's label */
+@media (max-width: 480px) { .site .brand { gap: var(--space-3); } .site .products a { padding: 5px 9px; font-size: 13px; } .site .top .logo { font-size: 0; gap: 0; } .site .top .logo .mark { width: 26px; height: 26px; } }
+
+/* The dictation page */
+.site .dictate-shot .window { bottom: 0; }
+.site .dictate-shot .pill { position: absolute; left: 50%; bottom: 22px; transform: translateX(-50%); z-index: 2; }
+.site .mail { display: grid; gap: var(--space-2); padding: var(--space-4) var(--space-6); max-width: 660px; }
+.site .mail p:not(.mail-body) { padding-bottom: var(--space-2); border-bottom: 1px solid var(--line); }
+.site .mail-body { margin-top: var(--space-2); font-size: var(--text-lg); line-height: var(--lh-lg); }
+.site .caret { display: inline-block; width: 2px; height: 1.1em; margin-left: 2px; vertical-align: text-bottom; background: var(--focus); animation: site-blink 1s steps(1) infinite; }
+@keyframes site-blink { 50% { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .site .caret { animation: none; } }
+.site .words-list { flex-wrap: wrap; gap: var(--space-1); }
+.site .clean .chat-did { align-items: start; text-decoration: line-through; text-decoration-color: color-mix(in srgb, currentColor 40%, transparent); }
+.site .clean .chat-did .icon { flex: none; margin-top: 3px; }
+.site .clean .written { font-size: var(--title-sm); line-height: var(--lh-title-sm); font-weight: var(--weight-medium); }
+.site .recent .row { cursor: default; }
+.site .recent .said-text { color: var(--text); font-size: var(--text-md); }
+.site .recent .row .icon { color: var(--text-3); }
+.site .chat .chat-ask + .chat-ask { margin-top: calc(var(--space-2) * -1); }

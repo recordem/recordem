@@ -13,6 +13,7 @@ export const content: Content = {
   skip: "Ir al contenido",
   home: "Recordem, inicio",
   nav: { label: "Principal", developers: "Desarrolladores", pricing: "Precios" },
+  products: { label: "Productos", meetings: "Notas de reunión", dictation: "Dictado" },
   openApp: "Abrir la app",
 
   headline: ["Tú hablas.", "Recordem toma nota."],
@@ -60,6 +61,7 @@ export const content: Content = {
     answer: "Que la exportación sale el martes en la web y el miércoles en la app. Carla les avisa el martes por la tarde.",
   },
   dictation: "La app de Mac también escribe lo que le dictas: mantén presionado un atajo, habla y el texto aparece donde está el cursor.",
+  dictationMore: "Conoce el dictado",
 
   sample: {
     title: "Lee una reunión completa.",
@@ -141,6 +143,61 @@ export const content: Content = {
     text: "Úsalo por tu cuenta sin pagar, o instala todo en tu servidor.",
     solo: { name: "Individual", price: "$0", text: "Para una persona, todo el tiempo que quieras.", points: ["La grabadora para Mac", "La app web, con búsqueda y notas", "La línea de comandos y el servidor MCP"] },
     own: { name: "En tu servidor", price: "$0", text: "Todo, en tu propio servidor.", points: ["El servidor completo, de código abierto", "Las grabaciones y transcripciones se quedan contigo", "Notas escritas por el modelo que elijas"], button: "Ver en GitHub" },
+  },
+
+  dictate: {
+    meta: {
+      title: "Dictado de Recordem: habla, y escribe en cualquier app del Mac",
+      description: "Mantén presionado un atajo, habla y el texto aparece donde está el cursor, en cualquier app de tu Mac. Escrito en tu Mac, sin los \"eh…\" y con los nombres bien escritos. Gratis.",
+      jsonLd: "Dictado para macOS: mantén presionado un atajo, habla y el texto se escribe donde está el cursor, con un modelo de voz que corre en el Mac. Parte de Recordem, el grabador de reuniones de código abierto.",
+    },
+    headline: ["Mantén una tecla y habla.", "El texto aparece donde escribes."],
+    lede: "Dicta un correo, un mensaje de Slack o un pedido para tu agente, en cualquier app de tu Mac. Suelta la tecla y el texto está ahí, escrito en tu Mac y no en un servidor.",
+    fine: "Gratis. En la misma app que toma las notas de tus reuniones. Apple Silicon, macOS 14.4 o posterior.",
+    seeHow: "Mira cómo funciona",
+    hero: {
+      screen: "Un correo escrito con la voz, con el dictado de Recordem escuchando al pie de la pantalla",
+      toLabel: "Para",
+      subjectLabel: "Asunto",
+      to: "Carla Dias",
+      subject: "Clientes del piloto",
+      body: "Hola Carla, la exportación sale el martes en la web y el miércoles en la app. ¿Puedes avisar a los clientes del piloto el martes por la tarde?",
+    },
+    anywhere: {
+      shortcut: "⌥ Espacio",
+      title: "Un atajo, en cualquier app.",
+      text: "Mantén ⌥ Espacio mientras hablas, o tócalo una vez para empezar y otra para parar. Esc lo cancela. El texto entra donde está el cursor, y lo que tenías copiado vuelve a su lugar.",
+      screen: "Los ajustes del dictado en Recordem: activado, con el atajo ⌥ Espacio",
+    },
+    clean: {
+      title: "Sin los \"eh…\". Con tus nombres.",
+      text: "Los sonidos de duda quedan fuera del texto. Agrega los nombres y términos que usas, y salen escritos a tu manera.",
+      screen: "Lo que se dijo, con los \"eh…\", y el texto que se escribió",
+      said: "Entonces, eh, hablé con Ximena y, este, la actualización de Kubernetes ya terminó.",
+      written: "Entonces, hablé con Ximena y la actualización de Kubernetes ya terminó.",
+      words: ["Ximena", "Kubernetes", "pgvector"],
+    },
+    mac: {
+      title: "Tu voz se queda en tu Mac.",
+      text: "El modelo de voz corre en tu Mac, así que nada de lo que dictas se envía a ningún lado. Los últimos 50 dictados se guardan ahí, por si necesitas uno otra vez. Nunca escucha en un campo de contraseña.",
+      screen: "Los últimos dictados, guardados solo en este Mac",
+      recent: [
+        { text: "¿Puedes avisar a los clientes del piloto el martes por la tarde?", when: "2 min" },
+        { text: "Escribe una prueba de la exportación con un archivo de 2 GB.", when: "10:42" },
+        { text: "Llego diez minutos tarde, empiecen sin mí.", when: "Ayer" },
+      ],
+    },
+    languages: {
+      title: "En los idiomas que hablas.",
+      text: "Dile a Recordem qué idiomas usas. Escribe cada frase en el idioma en que la dijiste, así puedes responder un mensaje en español y el siguiente en inglés sin cambiar nada.",
+      screen: "Dos mensajes dictados uno después del otro, uno en español y uno en inglés",
+      lines: ["¿Lo pasamos al jueves a las 3?", "Can we move the review to Thursday?"],
+    },
+    calls: {
+      title: "En una llamada, toma las notas.",
+      text: "La misma app graba tus reuniones sin bot en la llamada y escribe el resumen y los acuerdos. Lo que dictas durante una llamada grabada queda fuera de la grabación.",
+      link: "Conoce las notas de reunión",
+    },
   },
 
   foot: { label: "Pie de página", line: "Notas de reunión sin bot.", docs: "Documentación", license: "Licencia" },

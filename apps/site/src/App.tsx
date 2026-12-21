@@ -1,16 +1,19 @@
-// The landing page (recordem.dev): the line and the notes it ends in, then one block per thing the product does, each
-// with its own screen, then a whole meeting to try, what developers get, and the price.
+// The landing pages (recordem.dev): one per product, with a switch between them at the top. Meetings: the line and the
+// notes it ends in, then one block per thing the product does, each with its own screen, then a whole meeting to try,
+// what developers get, and the price. Dictation: its own page (Dictation.tsx).
 import { translator, type Locale } from "@recordem/i18n";
 import { Icon, Logo } from "@recordem/ui";
-import { useMemo, type ReactNode } from "react";
+import { useMemo } from "react";
+import { Block } from "./Block";
 import { CodeBlock, CodeTabs } from "./Code";
 import type { Content } from "./content/types";
+import { Dictation } from "./Dictation";
 import { DICTATION, SHARING } from "./features";
 import { LanguageChoice, Suggestion } from "./Languages";
 import { AGENT, BACKEND, DESKTOP, DOCS, DOWNLOAD, GITHUB, inRepo, LICENSES, OPENAPI, SELF_HOST } from "./links";
 import { usePortal } from "./source";
 import { loadContent } from "./load";
-import { PATHS } from "./locales";
+import { KINDS, pathOf, PATHS, type Kind } from "./locales";
 import { PageContext, usePage } from "./page";
 import { Sample } from "./Sample";
 import { AgentScreen, CallScreen, NotesScreen, ReadyScreen, VoicesScreen } from "./Screens";
@@ -30,15 +33,27 @@ function SignInOrOpen() {
   return <><span className="if-out">{t("sign_in")}</span><span className="if-in">{c.openApp}</span></>;
 }
 
+/** Meeting notes or dictation: two pages, like two tabs. */
+function Products() {
+  const { c, locale, kind } = usePage();
+  return (
+    <nav className="products" aria-label={c.products.label}>
+      {KINDS.map((k) => <a key={k} href={pathOf(locale, k)} aria-current={k === kind ? "page" : undefined}>{c.products[k]}</a>)}
+    </nav>
+  );
+}
+
 function Header() {
-  const { c } = usePage();
+  const { c, kind } = usePage();
   const portal = usePortal();
   return (
     <header className="site-in top">
-      <Home />
+      <div className="brand"><Home /><Products /></div>
       <nav aria-label={c.nav.label}>
-        <a className="wide" href="#developers">{c.nav.developers}</a>
-        <a className="wide" href="#pricing">{c.nav.pricing}</a>
+        {kind === "meetings" && <>
+          <a className="wide" href="#developers">{c.nav.developers}</a>
+          <a className="wide" href="#pricing">{c.nav.pricing}</a>
+        </>}
         <a className="wide" href={GITHUB}>GitHub</a>
         <a className="btn" href={portal}><SignInOrOpen /></a>
       </nav>
@@ -60,15 +75,6 @@ function Hero() {
         <p className="fine">{c.fine}</p>
         <ReadyScreen />
       </div>
-    </section>
-  );
-}
-
-function Block({ id, title, children, screen }: { id: string; title: string; children: ReactNode; screen: ReactNode }) {
-  return (
-    <section className="site-in block" id={id} aria-labelledby={`${id}-h`}>
-      <div className="words"><h2 id={`${id}-h`}>{title}</h2>{children}</div>
-      {screen}
     </section>
   );
 }
@@ -147,8 +153,8 @@ function Footer() {
   );
 }
 
-export function App({ locale, content: c }: { locale: Locale; content: Content }) {
-  const page = useMemo(() => ({ locale, c, t: translator(locale).t }), [locale, c]);
+export function App({ locale, kind = "meetings", content: c }: { locale: Locale; kind?: Kind; content: Content }) {
+  const page = useMemo(() => ({ locale, kind, c, t: translator(locale).t }), [locale, kind, c]);
   const { t } = page;
   const agents = usePortal("/agents");
   return (
@@ -156,7 +162,7 @@ export function App({ locale, content: c }: { locale: Locale; content: Content }
       <div className="rc site">
         <a className="skip" href="#main">{c.skip}</a>
         <Header />
-        <main id="main">
+        {kind === "dictation" ? <Dictation /> : <main id="main">
           <Hero />
           <Block id="record" title={c.record.title} screen={<CallScreen />}>
             <p>{c.record.text}</p>
@@ -171,14 +177,14 @@ export function App({ locale, content: c }: { locale: Locale; content: Content }
             <p>{c.agents.text}</p>
             <p><a href={agents}>{c.agents.connect}</a></p>
           </Block>
-          {DICTATION && <p className="site-in also">{c.dictation}</p>}
+          {DICTATION && <p className="site-in also">{c.dictation} <a href={pathOf(locale, "dictation")}>{c.dictationMore}</a></p>}
           <Block id="meeting" title={c.sample.title} screen={<Sample />}>
             <p>{c.sample.text}</p>
             <p className="aside">{c.sample.madeUp}</p>
           </Block>
           <Developers />
           <Pricing />
-        </main>
+        </main>}
         <Footer />
         <Suggestion offers={offers} />
       </div>

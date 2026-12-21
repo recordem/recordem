@@ -12,6 +12,7 @@ export const content: Content = {
   skip: "Skip to content",
   home: "Recordem, home",
   nav: { label: "Main", developers: "Developers", pricing: "Pricing" },
+  products: { label: "Products", meetings: "Meeting notes", dictation: "Dictation" },
   openApp: "Open app",
 
   headline: ["You take the call.", "Recordem takes the notes."],
@@ -59,6 +60,7 @@ export const content: Content = {
     answer: "That the export ships on Tuesday on the web and on Wednesday in the app. Carla will tell them on Tuesday afternoon.",
   },
   dictation: "The Mac app also takes dictation: hold a shortcut, speak, and the text goes where your cursor is.",
+  dictationMore: "See dictation",
 
   sample: {
     title: "Read a whole meeting.",
@@ -140,6 +142,61 @@ export const content: Content = {
     text: "Use it on your own at no cost, or run the whole thing on your server.",
     solo: { name: "Solo", price: "$0", text: "For one person, for as long as you like.", points: ["The Mac recorder", "The web app, with search and notes", "The command line and the MCP server"] },
     own: { name: "Self-hosted", price: "$0", text: "Everything, on your own server.", points: ["The whole server, open source", "Recordings and transcripts stay with you", "Notes from the model you choose"], button: "View on GitHub" },
+  },
+
+  dictate: {
+    meta: {
+      title: "Recordem dictation: talk, and it types in any Mac app",
+      description: "Hold a shortcut, talk, and the text goes where your cursor is, in any app on your Mac. Written on your Mac, without the ums and with your names spelled right. Free.",
+      jsonLd: "Dictation for macOS: hold a shortcut, talk, and the text is written where the cursor is, by a speech model that runs on the Mac. Part of Recordem, the open-source meeting recorder.",
+    },
+    headline: ["Hold a key and talk.", "The text goes where you type."],
+    lede: "Dictate an email, a Slack message or a prompt for your agent, in any app on your Mac. Let go of the key and the text is there, written on your Mac and not on a server.",
+    fine: "Free. In the same app that takes your meeting notes. Apple Silicon, macOS 14.4 or later.",
+    seeHow: "See how it works",
+    hero: {
+      screen: "An email being written by voice, with Recordem's dictation listening at the bottom of the screen",
+      toLabel: "To",
+      subjectLabel: "Subject",
+      to: "Carla Dias",
+      subject: "Pilot customers",
+      body: "Hi Carla, the export ships on Tuesday on the web and on Wednesday in the app. Could you tell the pilot customers on Tuesday afternoon?",
+    },
+    anywhere: {
+      shortcut: "⌥ Space",
+      title: "One shortcut, in any app.",
+      text: "Hold ⌥ Space while you talk, or tap it once to start and again to stop. Esc gives up. The text goes in where your cursor is, and whatever was on your clipboard is put back.",
+      screen: "Dictation's settings in Recordem: on, with the shortcut ⌥ Space",
+    },
+    clean: {
+      title: "Without the ums. With your names.",
+      text: "Hesitation sounds are left out of the text. Add the names and terms you use, and they come out the way you spell them.",
+      screen: "What was said, with its ums, and the text that was written",
+      said: "So, um, I talked to Siobhan and, uh, the Kubernetes upgrade is done.",
+      written: "So I talked to Siobhan and the Kubernetes upgrade is done.",
+      words: ["Siobhan", "Kubernetes", "pgvector"],
+    },
+    mac: {
+      title: "Your voice stays on your Mac.",
+      text: "The speech model runs on your Mac, so nothing you dictate is sent anywhere. The last 50 dictations are kept there, in case you need one again. It never listens in a password field.",
+      screen: "The last dictations, kept only on this Mac",
+      recent: [
+        { text: "Could you tell the pilot customers on Tuesday afternoon?", when: "2 min" },
+        { text: "Write a test for the export with a 2 GB file.", when: "10:42" },
+        { text: "Running ten minutes late, start without me.", when: "Yesterday" },
+      ],
+    },
+    languages: {
+      title: "In the languages you speak.",
+      text: "Tell Recordem which languages you use. It writes each sentence in the language you said it in, so you can answer one message in English and the next in Portuguese without changing a thing.",
+      screen: "Two messages dictated one after the other, one in English and one in Portuguese",
+      lines: ["Can we move the review to Thursday?", "Pode ser na quinta às 3?"],
+    },
+    calls: {
+      title: "On a call, it takes the notes.",
+      text: "The same app records your meetings with no bot in the call, and writes the summary and the action items. What you dictate during a recorded call stays out of the recording.",
+      link: "See meeting notes",
+    },
   },
 
   foot: { label: "Footer", line: "Meeting notes without a bot.", docs: "Docs", license: "License" },

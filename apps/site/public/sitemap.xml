@@ -21,4 +21,25 @@
     <xhtml:link rel="alternate" hreflang="es" href="https://recordem.dev/es" />
     <xhtml:link rel="alternate" hreflang="x-default" href="https://recordem.dev/" />
   </url>
+  <url>
+    <loc>https://recordem.dev/dictation</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://recordem.dev/dictation" />
+    <xhtml:link rel="alternate" hreflang="pt" href="https://recordem.dev/pt/dictation" />
+    <xhtml:link rel="alternate" hreflang="es" href="https://recordem.dev/es/dictation" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://recordem.dev/dictation" />
+  </url>
+  <url>
+    <loc>https://recordem.dev/pt/dictation</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://recordem.dev/dictation" />
+    <xhtml:link rel="alternate" hreflang="pt" href="https://recordem.dev/pt/dictation" />
+    <xhtml:link rel="alternate" hreflang="es" href="https://recordem.dev/es/dictation" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://recordem.dev/dictation" />
+  </url>
+  <url>
+    <loc>https://recordem.dev/es/dictation</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://recordem.dev/dictation" />
+    <xhtml:link rel="alternate" hreflang="pt" href="https://recordem.dev/pt/dictation" />
+    <xhtml:link rel="alternate" hreflang="es" href="https://recordem.dev/es/dictation" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://recordem.dev/dictation" />
+  </url>
 </urlset>

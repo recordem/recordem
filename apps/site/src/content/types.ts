@@ -17,6 +17,8 @@ export type Content = {
   skip: string;
   home: string;
   nav: { label: string; developers: string; pricing: string };
+  /** Between the two products, at the top of both pages. */
+  products: { label: string; meetings: string; dictation: string };
   openApp: string;
 
   headline: [string, string];
@@ -29,6 +31,7 @@ export type Content = {
   voices: Block & { screen: string };
   agents: Block & { connect: string; screen: string; question: string; searched: string; answer: string };
   dictation: string;
+  dictationMore: string;
 
   sample: Block & { madeUp: string; goTo: string; transcript: string; meeting: Notes; lines: Lines };
 
@@ -42,6 +45,22 @@ export type Content = {
   pricing: Block & {
     solo: { name: string; price: string; text: string; points: string[] };
     own: { name: string; price: string; text: string; points: string[]; button: string };
+  };
+
+  /** The dictation page. */
+  dictate: {
+    meta: { title: string; description: string; jsonLd: string };
+    headline: [string, string];
+    lede: string;
+    fine: string;
+    seeHow: string;
+    /** The hero's picture: an email being written by voice. */
+    hero: { screen: string; toLabel: string; to: string; subjectLabel: string; subject: string; body: string };
+    anywhere: Block & { screen: string; shortcut: string };
+    clean: Block & { screen: string; said: string; written: string; words: string[] };
+    mac: Block & { screen: string; recent: { text: string; when: string }[] };
+    languages: Block & { screen: string; lines: string[] };
+    calls: Block & { link: string };
   };
 
   foot: { label: string; line: string; docs: string; license: string };

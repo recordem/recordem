@@ -16,7 +16,7 @@ export const tracks = (t: Page["t"]): Track[] => PEOPLE.map((p) => ({
   spans: SAID.filter(([who]) => who === p).map(([, start, end]) => ({ start: start * 1000, end: end * 1000 })),
 }));
 
-function Screen({ label, className, dark, children }: { label: string; className: string; dark?: boolean; children: ReactNode }) {
+export function Screen({ label, className, dark, children }: { label: string; className: string; dark?: boolean; children: ReactNode }) {
   return <figure className="screen" role="img" aria-label={label}><div className={className} data-theme={dark ? "dark" : undefined} inert>{children}</div></figure>;
 }
 

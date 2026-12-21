@@ -2,6 +2,8 @@
 
 > Meeting notes without a bot. Recordem records calls on a Mac (Google Meet, Zoom and Webex, in the browser or their apps), transcribes them there, and writes a summary, action items and topics, next to a transcript with names and times. People search their meetings in the web app; agents search them through an MCP server or a CLI. Open source and self-hostable (server AGPL-3.0, recorder and packages MIT). Free for one person.
 
+The same Mac app also takes [dictation](https://recordem.dev/dictation): hold a shortcut (⌥ Space), talk, and the text is written where the cursor is, in any app, by a speech model that runs on the Mac. It leaves out hesitation sounds, spells the names and terms you give it, and writes each sentence in the language it was said in, among the ones you set.
+
 What it needs: a Mac with Apple silicon, macOS 14.4 or later. There is no Windows or mobile recorder.
 
 The app and this site are in [English](https://recordem.dev/), [Portuguese](https://recordem.dev/pt) and [Spanish](https://recordem.dev/es).

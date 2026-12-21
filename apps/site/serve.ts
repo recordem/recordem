@@ -1,6 +1,9 @@
 // The landing page in production: the prerendered files in dist/. Hashed assets are cached for a year; the pages never.
 const DIST = new URL("./dist/", import.meta.url).pathname;
-const PAGES: Record<string, string> = { "/": "index.html", "/pt": "pt/index.html", "/es": "es/index.html" };
+const PAGES: Record<string, string> = {
+  "/": "index.html", "/pt": "pt/index.html", "/es": "es/index.html",
+  "/dictation": "dictation/index.html", "/pt/dictation": "pt/dictation/index.html", "/es/dictation": "es/dictation/index.html",
+};
 const port = Number(process.env.SITE_PORT ?? 39415);
 
 Bun.serve({

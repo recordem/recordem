@@ -30,7 +30,7 @@ const OG = `
 for (const locale of LOCALES) {
   const c = await loadContent(locale), { meeting } = c.sample;
   pages.set(`og-${locale}`, page(TAGS[locale], OG, renderToStaticMarkup(
-    <PageContext value={{ locale, c, t: translator(locale).t }}>
+    <PageContext value={{ locale, kind: "meetings", c, t: translator(locale).t }}>
       <div className="rc og">
         <Logo />
         <h1>{c.headline.map((x) => <span key={x}>{x}</span>)}</h1>

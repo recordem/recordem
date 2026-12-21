@@ -86,3 +86,40 @@ test("the links to the app say which campaign or site brought the visit", async 
   await page.goto(SITE);
   await expect(page.getByRole("banner").getByRole("link", { name: "Sign in" })).toHaveAttribute("href", /recordem\.dev\/$/);
 });
+
+const DICTATION = [
+  { path: "/dictation", lang: "en-US", h1: "Hold a key and talk. The text goes where you type.", meetings: "Meeting notes", dictation: "Dictation", products: "Products", home: "/" },
+  { path: "/pt/dictation", lang: "pt-BR", h1: "Segure uma tecla e fale. O texto aparece onde você digita.", meetings: "Notas de reunião", dictation: "Ditado", products: "Produtos", home: "/pt" },
+  { path: "/es/dictation", lang: "es-419", h1: "Mantén una tecla y habla. El texto aparece donde escribes.", meetings: "Notas de reunión", dictation: "Dictado", products: "Productos", home: "/es" },
+];
+
+for (const p of DICTATION) {
+  test(`the dictation page at ${p.path} is in its own language, and the switch at the top goes to meeting notes and back`, async ({ page, request }) => {
+    const html = await (await request.get(SITE + p.path)).text();
+    expect(html).toContain(`<html lang="${p.lang}"`);
+    expect(html).toContain(`<link rel="canonical" href="https://recordem.dev${p.path}"`);
+
+    await page.goto(SITE + p.path);
+    await expect(page.getByRole("heading", { level: 1 })).toHaveText(p.h1);
+    const others = await page.locator("link[hreflang]").evaluateAll((ls) => ls.map((l) => [l.getAttribute("hreflang"), l.getAttribute("href")]));
+    expect(others).toEqual([["en", "https://recordem.dev/dictation"], ["pt", "https://recordem.dev/pt/dictation"], ["es", "https://recordem.dev/es/dictation"], ["x-default", "https://recordem.dev/dictation"]]);
+
+    const products = page.getByRole("navigation", { name: p.products });
+    await expect(products.getByRole("link", { name: p.dictation })).toHaveAttribute("aria-current", "page");
+    await products.getByRole("link", { name: p.meetings }).click();
+    await expect(page).toHaveURL(SITE + p.home);
+    await expect(products.getByRole("link", { name: p.meetings })).toHaveAttribute("aria-current", "page");
+    await products.getByRole("link", { name: p.dictation }).click();
+    await expect(page).toHaveURL(SITE + p.path);
+  });
+}
+
+test("the language choice on the dictation page opens dictation in that language", async ({ page, request }) => {
+  await page.goto(`${SITE}/dictation`);
+  await page.getByRole("navigation", { name: "Language" }).getByRole("link", { name: "Português" }).click();
+  await expect(page).toHaveURL(`${SITE}/pt/dictation`);
+  await expect(page.getByRole("heading", { level: 1 })).toHaveText(DICTATION[1]!.h1);
+  // One address per page.
+  const slash = await request.get(`${SITE}/pt/dictation/`, { maxRedirects: 0 });
+  expect([slash.status(), slash.headers().location]).toEqual([301, "/pt/dictation"]);
+});
