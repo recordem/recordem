@@ -5081,12 +5081,14 @@ dependencies = [
 
 [[package]]
 name = "recordem-recorder"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
  "chrono",
  "dirs 6.0.0",
+ "hound",
+ "libc",
  "objc2",
  "objc2-app-kit",
  "objc2-foundation",
