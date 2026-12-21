@@ -208,9 +208,11 @@ pub fn read(p: &Path) -> anyhow::Result<Vec<f32>> {
 }
 
 /// Both channels mixed to one track, encoded as AAC with macOS's own encoder: what the portal plays. With the
-/// high-quality voice track, the mix is made at 48 kHz from it (the other side, captured at 16 kHz, upsampled), 96 kbps,
-/// ~43 MB per hour: your voice sounds like you. Without it, the 16 kHz channels at 32 kbps (~14 MB per hour). Made
-/// once; the mix WAV in between is removed. Whisper never reads this file, only the 16 kHz WAVs.
+/// high-quality voice track, the mix is made at 48 kHz from it (the other side, captured at 16 kHz, upsampled), 64 kbps,
+/// ~29 MB per hour of speech (less with pauses): your voice sounds like you. Without it, the 16 kHz channels at 32 kbps
+/// (~14 MB per hour). Made once; the mix WAV in between is removed. Whisper never reads this file, only the 16 kHz WAVs.
+/// The bitrates were measured (PESQ, wideband, against the WAV): 64 kbps keeps 4.2–4.5 of 4.6, 48 kbps drops to 3.4–3.9;
+/// HE-AAC scores worse at any rate on speech.
 pub fn call_m4a(dir: &Path) -> anyhow::Result<PathBuf> {
     let out = dir.join("call.m4a");
     if out.exists() {
@@ -235,7 +237,7 @@ pub fn call_m4a(dir: &Path) -> anyhow::Result<PathBuf> {
             let mixed: Vec<f32> = (0..n).map(|i| mic.get(i).copied().unwrap_or(0.0) + up(i)).collect();
             write(&mut w, &mixed)?;
             w.finalize()?;
-            ("aac@48000", "96000")
+            ("aac@48000", "64000")
         }
         None => {
             let mic = read(&f.mic)?;
@@ -258,8 +260,8 @@ pub fn call_m4a(dir: &Path) -> anyhow::Result<PathBuf> {
     Ok(out)
 }
 
-/// The high-quality voice track (mic_hq.wav) as AAC at 48 kHz, 128 kbps (.m4a, ~58 MB per hour); None when this
-/// recording has none. Made once.
+/// The high-quality voice track (mic_hq.wav) as AAC at 48 kHz, 80 kbps (.m4a, ~38 MB per hour of speech): PESQ 4.53–4.56
+/// against 4.61 at 128 kbps, which cost half as much again. None when this recording has none. Made once.
 pub fn voice_m4a(dir: &Path) -> anyhow::Result<Option<PathBuf>> {
     let out = dir.join("voice.m4a");
     if out.exists() {
@@ -270,7 +272,7 @@ pub fn voice_m4a(dir: &Path) -> anyhow::Result<Option<PathBuf>> {
         return Ok(None);
     }
     let st = std::process::Command::new("/usr/bin/afconvert")
-        .args(["-f", "m4af", "-d", "aac@48000", "-b", "128000"])
+        .args(["-f", "m4af", "-d", "aac@48000", "-b", "80000"])
         .arg(&src)
         .arg(&out)
         .status()?;

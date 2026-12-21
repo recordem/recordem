@@ -165,9 +165,9 @@ pub async fn put_dictation(c: &Config, id: &str, d: &Dictation) -> anyhow::Resul
     Ok(())
 }
 
-/// Its audio, after it (16 kHz WAV).
-pub async fn put_dictation_audio(c: &Config, id: &str, wav: Vec<u8>) -> anyhow::Result<()> {
-    let r = client().put(url(c, &format!("/dictations/{id}/audio"))).bearer_auth(crate::oauth::bearer(c).await?).header("content-type", "audio/wav").body(wav).send().await?;
+/// Its audio, after it (AAC, .m4a).
+pub async fn put_dictation_audio(c: &Config, id: &str, m4a: Vec<u8>) -> anyhow::Result<()> {
+    let r = client().put(url(c, &format!("/dictations/{id}/audio"))).bearer_auth(crate::oauth::bearer(c).await?).header("content-type", "audio/mp4").body(m4a).send().await?;
     check(r).await?;
     Ok(())
 }

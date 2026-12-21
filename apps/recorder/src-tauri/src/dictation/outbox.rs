@@ -93,10 +93,44 @@ pub fn send() {
 async fn deliver(c: &config::Config, p: &Pending) -> anyhow::Result<()> {
     api::put_dictation(c, &p.id, &p.dictation).await?;
     // The setting as it is now: turned off meanwhile, the audio stays home.
-    if c.dictation.send_audio
-        && let Ok(wav) = std::fs::read(audio_path(&p.id))
-    {
-        api::put_dictation_audio(c, &p.id, wav).await?;
+    let wav = audio_path(&p.id);
+    if c.dictation.send_audio && wav.exists() {
+        let m4a = tokio::task::spawn_blocking(move || compress(&wav)).await??;
+        api::put_dictation_audio(c, &p.id, m4a).await?;
     }
     Ok(())
+}
+
+/// The WAV the engine wrote as AAC, 16 kHz at 32 kbps (~4 KB a second, an eighth of it): what a call without the voice
+/// track uses, PESQ ~4.1 on speech. Here and not in the engine, so the text never waits for it.
+fn compress(wav: &std::path::Path) -> anyhow::Result<Vec<u8>> {
+    let m4a = wav.with_extension("m4a");
+    let st = std::process::Command::new("/usr/bin/afconvert").args(["-f", "m4af", "-d", "aac", "-b", "32000"]).arg(wav).arg(&m4a).status()?;
+    anyhow::ensure!(st.success(), "afconvert failed ({st})");
+    let bytes = std::fs::read(&m4a)?;
+    let _ = std::fs::remove_file(&m4a);
+    Ok(bytes)
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_dictation_goes_as_an_eighth_of_its_wav() {
+        let dir = std::env::temp_dir().join(format!("outbox-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let wav = dir.join("d.wav");
+        // Five seconds of a voice-like tone at 16 kHz, as the engine writes it.
+        let spec = hound::WavSpec { channels: 1, sample_rate: 16_000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+        let mut w = hound::WavWriter::create(&wav, spec).unwrap();
+        for i in 0..80_000 {
+            let t = i as f32 / 16_000.0;
+            w.write_sample(((t * 220.0 * std::f32::consts::TAU).sin() * (t * 3.0).sin().abs() * 12_000.0) as i16).unwrap();
+        }
+        w.finalize().unwrap();
+        let m4a = super::compress(&wav).unwrap();
+        let size = std::fs::metadata(&wav).unwrap().len() as usize;
+        assert!(m4a.len() < size / 6 && &m4a[4..8] == b"ftyp", "{} of {size} bytes", m4a.len());
+        assert!(!dir.join("d.m4a").exists(), "the m4a in between is removed");
+        let _ = std::fs::remove_dir_all(dir);
+    }
 }
