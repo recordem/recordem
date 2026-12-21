@@ -67,6 +67,13 @@ pub type Latest = Arc<Mutex<Option<Line>>>;
 pub static REMOTE_AUDIBLE_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 /// When the person on this Mac was last audible (their mic, echo removed, not muted): calibrates their own tile.
 pub static ME_AUDIBLE_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+/// When the call's app last showed someone else speaking (unix ms).
+static THEY_SPOKE_AT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Whether the call's app shows someone else speaking.
+pub fn they_speak() -> bool {
+    unix_ms().saturating_sub(THEY_SPOKE_AT.load(std::sync::atomic::Ordering::Relaxed)) < 1_500
+}
 
 /// The profile's own reading of "speaking", scored like a class (calibrate.rs) to compare with the classes.
 const PROFILE_MARK: &str = "@profile";
@@ -214,6 +221,10 @@ pub fn watch(bundle: String, dir: PathBuf, started: Instant, stop: CancellationT
                     }
                 }
                 let l = Line { account: Some(account.clone()).filter(|a| !a.is_empty()), ..line(t_ms, &s) };
+                // A tile that isn't known to be this person's lights up for them too: only while their mic is quiet.
+                if s.visible && !me_audible && s.participants.iter().any(|p| p.speaking && !p.is_self) {
+                    THEY_SPOKE_AT.store(now, std::sync::atomic::Ordering::Relaxed);
+                }
                 *latest.lock().unwrap() = Some(l.clone());
                 let same = last.as_ref().is_some_and(|p| Line { t_ms, title: l.title.clone(), ..p.clone() } == l);
                 if !same || written.elapsed() >= HEARTBEAT {

@@ -93,6 +93,7 @@ pub async fn record(dir: &Path, mic_device: Option<String>, voice_hq: bool, stop
     let mut opened_on = anlg_audio_device::default_input_device_name();
     let mut tick = tokio::time::interval(Duration::from_millis(500));
     let (mut zeros, mut retries, mut retry_at) = (Duration::ZERO, 0u32, None::<Instant>);
+    let mut deaf = Deaf::default();
     let (mut peak_mic, mut peak_sys) = (0f32, 0f32);
     loop {
         tokio::select! {
@@ -122,6 +123,10 @@ pub async fn record(dir: &Path, mic_device: Option<String>, voice_hq: bool, stop
                     if loud > 0.02 {
                         let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_millis() as u64);
                         crate::participants::REMOTE_AUDIBLE_AT.store(now, Ordering::Relaxed);
+                    }
+                    if deaf.frame(Duration::from_secs_f64(fr.raw_speaker.len() as f64 / RATE as f64), loud > 0.0, crate::participants::they_speak()) {
+                        eprintln!("system audio: reopening (it only gives zeros)");
+                        stream.update_output(true);
                     }
                     let speaker: Arc<[f32]> = if pause { vec![0.0; fr.raw_speaker.len()].into() } else { fr.raw_speaker.clone() };
                     write(&mut mic, &m)?;
@@ -197,6 +202,40 @@ pub async fn record(dir: &Path, mic_device: Option<String>, voice_hq: bool, stop
         w.finalize()?;
     }
     Ok((peak_mic, peak_sys))
+}
+
+/// Whether the capture of the system audio went deaf to the call: macOS's tap can stop hearing the browser and go on
+/// hearing every other app, with no error (a real Meet, 2026-12-21: the other side was lost from there on). Only exact
+/// zeros count. With someone shown speaking, a few seconds of them are enough; without, it may just be quiet, so it takes
+/// longer. Each time it didn't help, the next waits twice as long.
+#[derive(Default)]
+struct Deaf {
+    silent: Duration,
+    spoken: Duration,
+    tries: u32,
+}
+
+impl Deaf {
+    const SPOKEN: Duration = Duration::from_secs(3);
+    const SILENT: Duration = Duration::from_secs(30);
+
+    /// `took` more of audio, with a `sound` in it or not, while someone else was shown `speaking` or not: open it again?
+    fn frame(&mut self, took: Duration, sound: bool, speaking: bool) -> bool {
+        if sound {
+            *self = Deaf::default();
+            return false;
+        }
+        self.silent += took;
+        if speaking {
+            self.spoken += took;
+        }
+        let times = 2u32.pow(self.tries);
+        if self.spoken < Self::SPOKEN * times && self.silent < Self::SILENT * times {
+            return false;
+        }
+        *self = Deaf { tries: (self.tries + 1).min(4), ..Deaf::default() };
+        true
+    }
 }
 
 /// How long a mic may give only exact zeros before it is opened again.
@@ -282,4 +321,22 @@ pub fn voice_m4a(dir: &Path) -> anyhow::Result<Option<PathBuf>> {
 
 pub fn mics() -> Vec<String> {
     AudioInput::list_mic_devices()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Seconds until the capture is opened again, from `d`, with nothing but zeros.
+    fn wait(d: &mut Deaf, speaking: bool) -> u32 {
+        (1..10_000).find(|_| d.frame(Duration::from_millis(100), false, speaking)).unwrap() / 10
+    }
+
+    #[test]
+    fn a_deaf_capture_is_opened_again() {
+        let mut d = Deaf::default();
+        assert_eq!([wait(&mut d, true), wait(&mut d, true), wait(&mut d, true)], [3, 6, 12]);
+        assert!(!d.frame(Duration::from_millis(100), true, true)); // heard: it starts over
+        assert_eq!([wait(&mut d, false), wait(&mut d, false)], [30, 60]);
+    }
 }
