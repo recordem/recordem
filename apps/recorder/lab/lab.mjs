@@ -56,7 +56,7 @@ http.createServer(async (req, res) => {
 const openChrome = () => spawn("open", ["-na", "Google Chrome", "--args", `--user-data-dir=${TMP}/chrome`, "--no-first-run", "--no-default-browser-check", "--ignore-certificate-errors",
   "--host-resolver-rules=MAP meet.google.com:443 127.0.0.1:8443", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required",
   "--force-renderer-accessibility", "--window-size=1500,950", "https://meet.google.com/abc-defg-hij"]);
-if (scenario.mic) {
+if (scenario.mic && !scenario.prompt) {
   const def = sh("system_profiler", "SPAudioDataType").split(/\n\s*\n/).find((b) => b.includes("Default Input Device: Yes")) ?? "";
   if (def.includes(scenario.mic)) throw new Error(`"${scenario.mic}" is the default microphone: the scenario needs another`);
   openChrome();
@@ -82,14 +82,28 @@ createInterface({ input: engine.stdout }).on("line", (l) => {
 const failed = [];
 const check = (name, ok, detail) => { console.log(`${ok ? "✓" : "✗"} ${name}`, ok && !detail ? "" : detail ?? ""); if (!ok) failed.push(name); };
 try {
-  const ready = await ask("init", { apiUrl: "http://127.0.0.1:8444", dataDir: DATA, languages: "en", live: process.env.LIVE !== "0", selfName: "Bruno Lima" });
-  if (!ready.modelsReady) { log("downloading the models (once)"); await ask("downloadModels"); await event("model-download", (p) => p.ready || p.error, 1200); }
+  const init = await ask("init", { apiUrl: "http://127.0.0.1:8444", dataDir: DATA, languages: "en", live: process.env.LIVE !== "0", selfName: "Bruno Lima" });
+  if (!init.modelsReady) { log("downloading the models (once)"); await ask("downloadModels"); await event("model-download", (p) => p.ready || p.error, 1200); }
   for (const p of await ask("permissions")) log("permission", p.permission, p.status);
 
-  if (scenario.mic) { await new Promise((r) => setTimeout(r, 3000)); letGo(); } else openChrome();   // a first look at the mic: nothing on it
+  // Another app asks macOS for Chrome, and nobody answers: until then macOS answers no one about Chrome, not even who may.
+  const asker = join(TMP, "Asks.app");
+  if (scenario.prompt) {
+    openChrome();
+    await ready;
+    sh("osacompile", "-o", asker, "-e", 'tell application id "com.google.Chrome" to get URL of tabs of windows');
+    sh("open", asker);
+    await new Promise((r) => setTimeout(r, 4000));
+    got.events.length = 0;   // the page's first look at the mic isn't the call
+    letGo();
+  } else if (scenario.mic) { await new Promise((r) => setTimeout(r, 3000)); letGo(); } else openChrome();   // a first look at the mic: nothing on it
 
   const { window } = await event("meeting-detected");
-  check("notices the call, and that it is a Meet", window.platform === "google_meet" && window.url === "https://meet.google.com/abc-defg-hij", window);
+  if (scenario.prompt) {
+    // Without the tab nor the window in front (the prompt is), it may not know that it is a Meet.
+    check("notices the call behind an open prompt", window.appId === "com.google.Chrome", window);
+    spawn("pkill", ["-f", asker]); spawn("pkill", ["-x", "UserNotificationCenter"]);
+  } else check("notices the call, and that it is a Meet", window.platform === "google_meet" && window.url === "https://meet.google.com/abc-defg-hij", window);
   const recording = crypto.randomUUID();
   const claims = Buffer.from(JSON.stringify({ recording, exp: Math.floor(Date.now() / 1000) + 7200 })).toString("base64url");
   await ask("startRecording", { windowId: window.id, uploadToken: `x.${claims}.x` });

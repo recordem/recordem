@@ -152,11 +152,27 @@ fn automate(bundle_id: &str, ask: bool) -> Status {
     }
 }
 
-/// Whether macOS has yet to ask about this browser. It does so now, on its own time: the prompt waits for the person.
+/// macOS's answer, if it comes within `limit`. While its prompt about another app wanting the same browser is open, even a
+/// question that shows nothing waits for the person: a call went unnoticed for 2 min 36 s behind one (2026-12-21).
+fn soon(limit: std::time::Duration, check: impl FnOnce() -> Status + Send + 'static) -> Option<Status> {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        let _ = tx.send(check());
+    });
+    rx.recv_timeout(limit).ok()
+}
+
+/// Whether the browser can't be read now because of a prompt: macOS has yet to ask about it (it does so now, on its own
+/// time: the prompt waits for the person), or another prompt is open and it won't say.
 pub fn asks_first(bundle_id: &str) -> bool {
     static ASKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
     use std::sync::atomic::Ordering::Relaxed;
-    let first = automate(bundle_id, false) == Status::NotAsked;
+    let id = bundle_id.to_string();
+    let Some(status) = soon(std::time::Duration::from_secs(1), move || automate(&id, false)) else {
+        eprintln!("call url: a permission prompt is open, {bundle_id} not read");
+        return true;
+    };
+    let first = status == Status::NotAsked;
     if first && !ASKING.swap(true, Relaxed) {
         let id = bundle_id.to_string();
         std::thread::spawn(move || {
@@ -243,5 +259,22 @@ pub fn open_settings(id: &str) {
             Ok(st) if st.success() => return,
             r => eprintln!("open {url}: {r:?}"),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::Duration;
+
+    #[test]
+    fn an_answer_that_waits_for_a_person_is_not_waited_for() {
+        let (_open, prompt) = std::sync::mpsc::channel::<()>();
+        let waits = move || {
+            let _ = prompt.recv();
+            Status::Granted
+        };
+        assert_eq!(soon(Duration::from_millis(50), waits), None);
+        assert_eq!(soon(Duration::from_secs(5), || Status::NotAsked), Some(Status::NotAsked));
     }
 }
