@@ -191,7 +191,9 @@ struct Writer {
     model: Option<String>,
     engine: Option<(String, Box<dyn crate::asr::Engine>)>,
     vad: Option<whisper_rs::WhisperVadContext>,
-    /// The language dictated last: a short phrase keeps it.
+    /// The language of this dictation so far: a short phrase later in it keeps it. Each dictation starts without one,
+    /// so the last one's can't be forced on it: Whisper told the wrong language translates into it ("Yeah" said in
+    /// English came out "Sim").
     language: Option<String>,
 }
 
@@ -208,7 +210,10 @@ impl Writer {
                         eprintln!("dictation: {e}");
                     }
                 }
-                Job::Begin { id, vocabulary, alive, emit } => draft = Some(Draft { id, vocabulary, alive, emit, audio: vec![], text: vec![], error: None }),
+                Job::Begin { id, vocabulary, alive, emit } => {
+                    self.language = None;
+                    draft = Some(Draft { id, vocabulary, alive, emit, audio: vec![], text: vec![], error: None });
+                }
                 Job::Audio(a) => {
                     let Some(d) = draft.as_mut().filter(|d| d.alive.load(Ordering::Relaxed)) else { continue };
                     d.audio.extend(a);
