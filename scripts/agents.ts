@@ -158,7 +158,7 @@ const rpc = async (method: string, params: unknown, t = mcpToken) => {
 let x = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "agents test", version: "0" } });
 step("mcp: initialize, with instructions", x.status === 200 && !!x.body?.result?.instructions?.includes("Read notes first"), x);
 x = await rpc("tools/list", {});
-step("mcp: the tools", ["search_transcripts", "list_meetings", "get_meeting", "get_transcript", "get_notes"].every((n) => x.body?.result?.tools?.some((t) => t.name === n)), x.body);
+step("mcp: the tools", ["search_transcripts", "list_meetings", "get_meeting", "get_transcript", "get_notes", "list_dictations"].every((n) => x.body?.result?.tools?.some((t) => t.name === n)), x.body);
 const tool = async (name: string, args: unknown) => (await rpc("tools/call", { name, arguments: args })).body?.result?.content?.[0]?.text ?? "";
 let out = await tool("search_transcripts", { query: "bedrock" });
 step("mcp: search_transcripts", out.includes("notes, summary") && out.includes(`recording_id=${recId}`), out);
@@ -168,6 +168,12 @@ out = await tool("get_transcript", { recording_id: recId, start: 60, max_lines: 
 step("mcp: get_transcript pages", out.includes("[1:05] Ana Souza") && !out.includes("[2:10]") && out.includes("next start: 69"), out);
 out = await tool("get_notes", { recording_id: liveId });
 step("mcp: get_notes says why there are none", out.includes("still recording"), out);
+const dictated = crypto.randomUUID();
+await call("PUT", `/v1/dictations/${dictated}`, { started_at: new Date().toISOString(), duration_ms: 5200, text: "Ask Theo to publish the Bedrock pipeline before Friday.", language: "en", app: "Slack" });
+out = await tool("list_dictations", { query: "bedrock" });
+step("mcp: list_dictations finds what was dictated, with its app", out.includes("in Slack") && out.includes("publish the Bedrock pipeline"), out);
+out = await tool("list_dictations", { query: "orçamento" });
+step("mcp: list_dictations says when nothing has those words", out.includes("No dictation has those words"), out);
 x = await rpc("tools/list", {}, write);
 step("mcp: a token for the API alone is refused", x.status === 401, x.status);
 

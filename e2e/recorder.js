@@ -54,3 +54,17 @@ window.life = async () => {
   }
   return { meetings: n, months };
 };
+
+// `await dictated({ text: "Pode ser na quinta?", app: "Slack" })`: what the Mac app sends after a dictation, the text and,
+// unless `audio: false`, its sound (a minute of silence). Also: at (when), language, duration_ms. Resolves with its id.
+window.dictated = async ({ text, app = null, language = "en", at = new Date(), duration_ms = 3000, audio = true }) => {
+  const token = JSON.parse(localStorage.getItem("recordem.tokens")).access;
+  const send = async (method, path, body, type) => {
+    const res = await fetch(`http://localhost:39411/v1${path}`, { method, headers: { authorization: `Bearer ${token}`, "content-type": type }, body });
+    if (!res.ok) throw new Error(`${method} ${path}: ${res.status} ${await res.text()}`);
+  };
+  const id = crypto.randomUUID();
+  await send("PUT", `/dictations/${id}`, JSON.stringify({ started_at: new Date(at).toISOString(), duration_ms, text, language, model: "whisper", app }), "application/json");
+  if (audio) await send("PUT", `/dictations/${id}/audio`, Uint8Array.from(atob(SILENCE), (c) => c.charCodeAt(0)), "audio/flac");
+  return { id };
+};

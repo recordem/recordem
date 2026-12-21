@@ -80,7 +80,7 @@ export async function files(req: Request): Promise<Response> {
   if (!p.startsWith(resolve(root) + "/")) return new Response(null, { status: 400 });
   const f = Bun.file(p);
   if (!(await f.exists())) return new Response(null, { status: 404 });
-  const type = key.endsWith(".m4a") ? "audio/mp4" : key.endsWith(".ogg") ? "audio/ogg" : key.endsWith(".flac") ? "audio/flac" : "application/octet-stream";
+  const type = key.endsWith(".m4a") ? "audio/mp4" : key.endsWith(".ogg") ? "audio/ogg" : key.endsWith(".flac") ? "audio/flac" : key.endsWith(".wav") ? "audio/wav" : "application/octet-stream";
   const headers = { "content-type": type, "accept-ranges": "bytes", "cache-control": "private, max-age=300" };
   const range = req.headers.get("range")?.match(/^bytes=(\d*)-(\d*)$/);
   if (!range) return new Response(f, { headers: { ...headers, "content-length": String(f.size) } });

@@ -1,7 +1,7 @@
 // Every route of the API. apps/api implements them; nothing else is served under /v1.
 import { createRoute, z } from "@hono/zod-openapi";
 import {
-  ApiKey, ContextRequest, CreateApiKey, CreatedApiKey, CreatedMachineClient, CreatedRecording, CreatedWebhook, CreateMachineClient, CreateRecording, CreateWebhook, MachineClient, ReportFailure, ErrorBody, FinalTranscript, LiveAck, LiveBatch, Match, Me, Meeting, MeetingDetail, NameSpeaker, Notes, Page,
+  ApiKey, ContextRequest, CreateApiKey, CreatedApiKey, CreatedMachineClient, CreatedRecording, CreatedWebhook, CreateMachineClient, CreateRecording, CreateWebhook, Dictation, DictationAudioUrl, MachineClient, PutDictation, ReportFailure, ErrorBody, FinalTranscript, LiveAck, LiveBatch, Match, Me, Meeting, MeetingDetail, NameSpeaker, Notes, Page,
   ReaderProfiles, Recording, SearchHit, StreamEvent, Transcript, Track, TrackUrl, UpdateMeeting, MoveRecording, PutShare, Share, Shared, WebhookEndpoint,
 } from "./schemas";
 import type { Scope } from "./scopes";
@@ -326,4 +326,65 @@ export const deleteMachineClient = createRoute({
   ...needs("credentials:manage"),
   request: { params: z.object({ id: z.string() }) },
   responses: { 204: { description: "Deleted" }, ...errors, ...notFound, ...admin },
+});
+
+// --- Dictations: what someone said to be typed in any app (the Mac app sends them). Only their owner sees them; they use
+// the scopes of meetings, so a recorder or an agent already signed in reaches them without asking again.
+
+const dictationAudio = { ...audio, "audio/wav": { schema: z.string().openapi({ format: "binary" }) } };
+
+export const listDictations = createRoute({
+  method: "get", path: "/v1/dictations", operationId: "listDictations", tags: ["dictations"],
+  summary: "Your dictations, newest first",
+  description: "Only the caller's own. With `q`, only those whose text has every word (whole words, any language, case-insensitive; \"quoted words\" as a phrase, -word excludes).",
+  ...needs("meetings:read", "transcripts:read"),
+  request: {
+    query: z.object({
+      q: z.string().trim().min(1).max(500).optional().openapi({ description: "Words the text must have", example: "importer" }),
+      limit: z.coerce.number().int().min(1).max(200).default(50),
+      cursor: z.string().optional().openapi({ description: "`next` from the previous page" }),
+      from: z.string().datetime({ offset: true }).optional().openapi({ description: "Dictated at or after" }),
+      to: z.string().datetime({ offset: true }).optional().openapi({ description: "Dictated before" }),
+    }),
+  },
+  responses: { 200: json(Page(Dictation), "A page of dictations"), ...errors },
+});
+
+export const putDictation = createRoute({
+  method: "put", path: "/v1/dictations/{id}", operationId: "putDictation", tags: ["dictations", "recorder"],
+  summary: "Keep a dictation", description: "The Mac app picks the id, so sending it again changes nothing new. Only its owner can send it again.",
+  ...needs("meetings:write"),
+  request: { params: id, ...body(PutDictation) },
+  responses: { 200: json(Dictation, "The dictation"), ...errors },
+});
+
+export const getDictation = createRoute({
+  method: "get", path: "/v1/dictations/{id}", operationId: "getDictation", tags: ["dictations"],
+  summary: "A dictation", ...needs("meetings:read", "transcripts:read"),
+  request: { params: id },
+  responses: { 200: json(Dictation, "The dictation"), ...errors, ...notFound },
+});
+
+export const putDictationAudio = createRoute({
+  method: "put", path: "/v1/dictations/{id}/audio", operationId: "putDictationAudio", tags: ["dictations", "recorder"],
+  summary: "Upload a dictation's audio", description: "After the dictation itself. Sending it again replaces it.",
+  ...needs("meetings:write"),
+  request: { params: id, body: { content: dictationAudio, required: true } },
+  responses: { 200: json(Dictation, "The dictation"), 415: json(ErrorBody, "Unsupported audio type"), ...errors, ...notFound },
+});
+
+export const getDictationAudioUrl = createRoute({
+  method: "get", path: "/v1/dictations/{id}/audio/url", operationId: "getDictationAudioUrl", tags: ["dictations"],
+  summary: "A short-lived URL for a dictation's audio", description: "For players that can't send a token (an <audio> element). 404 when only the text was sent.",
+  ...needs("audio:read"),
+  request: { params: id },
+  responses: { 200: json(DictationAudioUrl, "The URL"), ...errors, ...notFound },
+});
+
+export const deleteDictation = createRoute({
+  method: "delete", path: "/v1/dictations/{id}", operationId: "deleteDictation", tags: ["dictations"],
+  summary: "Delete a dictation", description: "With its audio.",
+  ...needs("meetings:write"),
+  request: { params: id },
+  responses: { 204: { description: "Deleted, with its audio" }, ...errors, ...notFound },
 });

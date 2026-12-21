@@ -22,9 +22,9 @@
             "authorizationUrl": "http://localhost:39410/api/auth/oauth2/authorize",
             "tokenUrl": "http://localhost:39410/api/auth/oauth2/token",
             "scopes": {
-              "meetings:read": "List and read meetings",
-              "meetings:write": "Create and change meetings and recordings",
-              "transcripts:read": "Read transcripts",
+              "meetings:read": "List and read meetings and your dictations",
+              "meetings:write": "Create and change meetings, recordings and your dictations",
+              "transcripts:read": "Read transcripts and what you dictated",
               "meetings:share": "Make and turn off links that show a recording's notes to anyone",
               "audio:read": "Download audio",
               "calendars:read": "Read connected calendars",
@@ -36,9 +36,9 @@
           "clientCredentials": {
             "tokenUrl": "http://localhost:39410/api/auth/oauth2/token",
             "scopes": {
-              "meetings:read": "List and read meetings",
-              "meetings:write": "Create and change meetings and recordings",
-              "transcripts:read": "Read transcripts",
+              "meetings:read": "List and read meetings and your dictations",
+              "meetings:write": "Create and change meetings, recordings and your dictations",
+              "transcripts:read": "Read transcripts and what you dictated",
               "meetings:share": "Make and turn off links that show a recording's notes to anyone",
               "audio:read": "Download audio",
               "calendars:read": "Read connected calendars",
@@ -575,7 +575,7 @@
               ]
             },
             "maxItems": 2,
-            "description": "Audio kept after the call; default the recorder's setting"
+            "description": "Audio kept after the call; default the recorder's setting. [] sends no audio: the recording is uploaded with its transcript"
           },
           "speakers": {
             "type": "boolean",
@@ -688,7 +688,7 @@
               "null"
             ],
             "format": "date-time",
-            "description": "When the final transcript and the mix track were both in (event recording.uploaded)"
+            "description": "When the final transcript and the mix track were both in, or only the transcript for a recording created with `config.tracks: []` (event recording.uploaded)"
           },
           "failed": {
             "type": [
@@ -925,6 +925,106 @@
         "required": [
           "url",
           "events"
+        ]
+      },
+      "Dictation": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "owner": {
+            "type": "string",
+            "description": "Who dictated it; only they see it"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "From pressing the shortcut to letting go"
+          },
+          "text": {
+            "type": "string",
+            "description": "What was typed, after the hesitation sounds were left out"
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Language it was written in, e.g. \"pt\""
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The speech model that wrote it"
+          },
+          "app": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The app it was typed into, as the Mac names it (\"Slack\")"
+          },
+          "audio": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "content_type": {
+                "type": "string"
+              },
+              "bytes": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "content_type",
+              "bytes"
+            ],
+            "description": "Null when only the text was sent"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "owner",
+          "started_at",
+          "duration_ms",
+          "text",
+          "language",
+          "model",
+          "app",
+          "audio",
+          "created_at"
+        ]
+      },
+      "DictationAudioUrl": {
+        "type": "object",
+        "properties": {
+          "url": {
+            "type": "string",
+            "format": "uri",
+            "description": "Short-lived; works in an <audio> element, no token needed"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "url",
+          "expires_at"
         ]
       },
       "Me": {
@@ -1452,6 +1552,50 @@
         "required": [
           "label",
           "name"
+        ]
+      },
+      "PutDictation": {
+        "type": "object",
+        "properties": {
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "duration_ms": {
+            "type": "integer",
+            "minimum": 0,
+            "description": "From pressing the shortcut to letting go"
+          },
+          "text": {
+            "type": "string",
+            "maxLength": 20000
+          },
+          "language": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 8
+          },
+          "model": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 100
+          },
+          "app": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 100
+          }
+        },
+        "required": [
+          "started_at",
+          "duration_ms",
+          "text"
         ]
       },
       "PutShare": {
@@ -2308,6 +2452,219 @@
         }
       }
     },
+    "/v1/dictations/{id}": {
+      "delete": {
+        "operationId": "deleteDictation",
+        "tags": [
+          "dictations"
+        ],
+        "summary": "Delete a dictation",
+        "description": "With its audio.",
+        "security": [
+          {
+            "oauth2": [
+              "meetings:write"
+            ]
+          }
+        ],
+        "x-scopes": [
+          "meetings:write"
+        ],
+        "x-upload": false,
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted, with its audio"
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token lacks a required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found in this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "getDictation",
+        "tags": [
+          "dictations"
+        ],
+        "summary": "A dictation",
+        "security": [
+          {
+            "oauth2": [
+              "meetings:read",
+              "transcripts:read"
+            ]
+          }
+        ],
+        "x-scopes": [
+          "meetings:read",
+          "transcripts:read"
+        ],
+        "x-upload": false,
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The dictation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Dictation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token lacks a required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found in this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "putDictation",
+        "tags": [
+          "dictations",
+          "recorder"
+        ],
+        "summary": "Keep a dictation",
+        "description": "The Mac app picks the id, so sending it again changes nothing new. Only its owner can send it again.",
+        "security": [
+          {
+            "oauth2": [
+              "meetings:write"
+            ]
+          }
+        ],
+        "x-scopes": [
+          "meetings:write"
+        ],
+        "x-upload": false,
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutDictation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The dictation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Dictation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token lacks a required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/machine-clients/{id}": {
       "delete": {
         "operationId": "deleteMachineClient",
@@ -3029,6 +3386,80 @@
         }
       }
     },
+    "/v1/dictations/{id}/audio/url": {
+      "get": {
+        "operationId": "getDictationAudioUrl",
+        "tags": [
+          "dictations"
+        ],
+        "summary": "A short-lived URL for a dictation's audio",
+        "description": "For players that can't send a token (an <audio> element). 404 when only the text was sent.",
+        "security": [
+          {
+            "oauth2": [
+              "audio:read"
+            ]
+          }
+        ],
+        "x-scopes": [
+          "audio:read"
+        ],
+        "x-upload": false,
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The URL",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DictationAudioUrl"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token lacks a required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found in this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/me": {
       "get": {
         "operationId": "getMe",
@@ -3666,6 +4097,138 @@
         }
       }
     },
+    "/v1/dictations": {
+      "get": {
+        "operationId": "listDictations",
+        "tags": [
+          "dictations"
+        ],
+        "summary": "Your dictations, newest first",
+        "description": "Only the caller's own. With `q`, only those whose text has every word (whole words, any language, case-insensitive; \"quoted words\" as a phrase, -word excludes).",
+        "security": [
+          {
+            "oauth2": [
+              "meetings:read",
+              "transcripts:read"
+            ]
+          }
+        ],
+        "x-scopes": [
+          "meetings:read",
+          "transcripts:read"
+        ],
+        "x-upload": false,
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 500,
+              "description": "Words the text must have",
+              "example": "importer"
+            },
+            "required": false,
+            "description": "Words the text must have",
+            "name": "q",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200,
+              "default": 50
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "`next` from the previous page"
+            },
+            "required": false,
+            "description": "`next` from the previous page",
+            "name": "cursor",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Dictated at or after"
+            },
+            "required": false,
+            "description": "Dictated at or after",
+            "name": "from",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "format": "date-time",
+              "description": "Dictated before"
+            },
+            "required": false,
+            "description": "Dictated before",
+            "name": "to",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of dictations",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Dictation"
+                      }
+                    },
+                    "next": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Cursor for the next page; null at the end"
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "next"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token lacks a required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/meetings": {
       "get": {
         "operationId": "listMeetings",
@@ -4013,6 +4576,120 @@
           },
           "404": {
             "description": "Not found in this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/dictations/{id}/audio": {
+      "put": {
+        "operationId": "putDictationAudio",
+        "tags": [
+          "dictations",
+          "recorder"
+        ],
+        "summary": "Upload a dictation's audio",
+        "description": "After the dictation itself. Sending it again replaces it.",
+        "security": [
+          {
+            "oauth2": [
+              "meetings:write"
+            ]
+          }
+        ],
+        "x-scopes": [
+          "meetings:write"
+        ],
+        "x-upload": false,
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "audio/mp4": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "audio/ogg": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "audio/flac": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            },
+            "audio/wav": {
+              "schema": {
+                "type": "string",
+                "format": "binary"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The dictation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Dictation"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token lacks a required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found in this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "415": {
+            "description": "Unsupported audio type",
             "content": {
               "application/json": {
                 "schema": {

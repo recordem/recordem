@@ -142,7 +142,7 @@ export function Home() {
 }
 
 /** Searches a moment after the last key, and at once on Enter. */
-function SearchBox({ value, onChange }: { value: string; onChange: (q: string) => void }) {
+export function SearchBox({ value, placeholder, onChange }: { value: string; placeholder?: string; onChange: (q: string) => void }) {
   const { t } = useT();
   const [text, setText] = useState(value);
   const sent = useRef(value);
@@ -156,7 +156,7 @@ function SearchBox({ value, onChange }: { value: string; onChange: (q: string) =
   return (
     <form className="search" role="search" onSubmit={(e) => { e.preventDefault(); send(text.trim()); }}>
       <Icon name="search" />
-      <input className="input" type="text" value={text} maxLength={500} placeholder={t("search")} aria-label={t("search")} enterKeyHint="search"
+      <input className="input" type="text" value={text} maxLength={500} placeholder={placeholder ?? t("search")} aria-label={placeholder ?? t("search")} enterKeyHint="search"
         onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { setText(""); send(""); } }} />
       {text && <button type="button" className="btn btn-ghost btn-icon btn-sm" aria-label={t("search_clear")} onClick={() => { setText(""); send(""); }}><Icon name="close" /></button>}
     </form>
@@ -211,7 +211,7 @@ function Results({ q }: { q: string }) {
 }
 
 /** The words searched for, marked; a long text is cut around the first one. */
-function Marked({ text, q }: { text: string; q: string }) {
+export function Marked({ text, q }: { text: string; q: string }) {
   const words = [...new Set(q.match(/[\p{L}\p{N}]+/gu) ?? [])].sort((a, b) => b.length - a.length);
   if (!words.length) return text;
   const re = new RegExp(`(?<![\\p{L}\\p{N}])(${words.join("|")})(?![\\p{L}\\p{N}])`, "giu");

@@ -14,6 +14,20 @@ export const operationsOf = (call: Call) => ({
     /** Revoke an API key. Refused everywhere within a minute (the api keeps a verified key for up to 60 s). */
     revoke: (id: string) => call<void>("DELETE", `/v1/api-keys/${encodeURIComponent(id)}`, "none"),
   },
+  dictations: {
+    /** Delete a dictation. With its audio. */
+    delete: (id: string) => call<void>("DELETE", `/v1/dictations/${encodeURIComponent(id)}`, "none"),
+    /** A dictation */
+    get: (id: string) => call<Schemas["Dictation"]>("GET", `/v1/dictations/${encodeURIComponent(id)}`, "json"),
+    /** A short-lived URL for a dictation's audio. For players that can't send a token (an <audio> element). 404 when only the text was sent. */
+    getDictationAudioUrl: (id: string) => call<Schemas["DictationAudioUrl"]>("GET", `/v1/dictations/${encodeURIComponent(id)}/audio/url`, "json"),
+    /** Your dictations, newest first. Only the caller's own. With `q`, only those whose text has every word (whole words, any language, case-insensitive; "quoted words" as a phrase, -word excludes). */
+    list: (query?: NonNullable<operations["listDictations"]["parameters"]["query"]>) => call<operations["listDictations"]["responses"][200]["content"]["application/json"]>("GET", `/v1/dictations`, "json", query),
+    /** Keep a dictation. The Mac app picks the id, so sending it again changes nothing new. Only its owner can send it again. */
+    put: (id: string, body: Schemas["PutDictation"]) => call<Schemas["Dictation"]>("PUT", `/v1/dictations/${encodeURIComponent(id)}`, "json", undefined, body),
+    /** Upload a dictation's audio. After the dictation itself. Sending it again replaces it. */
+    putDictationAudio: (id: string, data: Blob | ArrayBuffer | Uint8Array, type: "audio/mp4" | "audio/ogg" | "audio/flac" | "audio/wav" = "audio/mp4") => call<Schemas["Dictation"]>("PUT", `/v1/dictations/${encodeURIComponent(id)}/audio`, "json", undefined, data, type),
+  },
   machineClients: {
     /** Create an OAuth client_credentials client. For a backend that prefers short-lived tokens: it trades its id and secret for a 1 h access token at the token endpoint. The secret is shown once. */
     create: (body: Schemas["CreateMachineClient"]) => call<Schemas["CreatedMachineClient"]>("POST", `/v1/machine-clients`, "json", undefined, body),

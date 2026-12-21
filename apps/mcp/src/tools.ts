@@ -4,7 +4,7 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { clock, noNotes, notesText, RecordemError, transcriptText, type Client } from "@recordem/sdk";
 import { z } from "zod";
 
-const INSTRUCTIONS = `Recordem keeps the user's meetings: who was in them, what was said (transcripts with speaker names), and notes written from each transcript once the call ends (summary, action items with owners, topics).
+const INSTRUCTIONS = `Recordem keeps the user's meetings: who was in them, what was said (transcripts with speaker names), and notes written from each transcript once the call ends (summary, action items with owners, topics). It also keeps what the user dictated on their Mac (messages, emails, prompts to agents), with the app they typed it into.
 
 How to use these tools:
 - Read notes first: get_meeting includes each recording's notes, get_notes gives one recording's. Go to the transcript only for exact quotes, who said what, or detail the notes leave out.
@@ -14,7 +14,8 @@ How to use these tools:
 - A call still recording, or just ended, has no notes yet (get_meeting says why): read its transcript instead.
 - Times: dates are ISO 8601 in UTC; convert to the user's time zone when you show them. A transcript line's [m:ss] is from the start of its recording (started_at), not a time of day.
 - Speaker names come from the call app or were inferred; "Recorder" is whoever recorded, "Speaker N" a voice nobody named. They can be wrong: say so when it matters.
-- When you quote or rely on a transcript, cite the meeting title, date and [m:ss].`;
+- When you quote or rely on a transcript, cite the meeting title, date and [m:ss].
+- What the user wrote by voice ("what did I tell Carla about the release?", "the prompt I dictated yesterday") is in their dictations, not their meetings: use list_dictations, with a query to find words in them. Only the user's own are there.`;
 
 const datetime = z.string().datetime({ offset: true });
 const read = { readOnlyHint: true, openWorldHint: false } as const;
@@ -125,6 +126,23 @@ export function tools(api: Client) {
     const n = await found(api.recordings.getNotes(recording_id));
     if (n) return notesText(n);
     return `${noNotes(await api.recordings.get(recording_id))}. Read the transcript instead (get_transcript).`;
+  }));
+
+  server.registerTool("list_dictations", {
+    title: "List or search dictations",
+    description: "What the user dictated on their Mac, newest first: each with when, how long, the app it was typed into, its language and its whole text. With a query, only those whose text has every word (whole words, accents count; try the other language when nothing comes back). Only the user's own.",
+    inputSchema: {
+      query: z.string().min(1).max(500).optional().describe('Words the text must have. "quoted words" match as a phrase, -word excludes a word'),
+      from: datetime.optional().describe("Dictated at or after this time (ISO 8601 with offset)"),
+      to: datetime.optional().describe("Dictated before this time (ISO 8601 with offset)"),
+      limit: z.number().int().min(1).max(200).default(30),
+      cursor: z.string().optional().describe("`next` from the previous page"),
+    },
+    annotations: read,
+  }, ({ query, from, to, limit, cursor }) => answer(async () => {
+    const r = await api.dictations.list({ q: query, from, to, limit, cursor });
+    const lines = r.items.map((d) => `- ${d.started_at}${d.app ? ` in ${d.app}` : ""}${d.language ? ` (${d.language})` : ""}, ${Math.round(d.duration_ms / 1000)} s: ${d.text}`);
+    return [lines.length ? lines.join("\n") : query ? "No dictation has those words." : "No dictations.", r.next ? `next cursor: ${r.next}` : ""].filter(Boolean).join("\n");
   }));
 
   return server;

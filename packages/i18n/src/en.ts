@@ -25,6 +25,25 @@ export const en = {
   // Portal: shell
   nav_agents: "Agents",
   nav_settings: "Settings",
+
+  // Dictations (the portal's page, and the Mac app's settings for sending them)
+  nav_dictations: "Dictations",
+  dt_title: "Dictations",
+  dt_sub: "What you dictated on your Mac, with its audio when you send it. Only you see them.",
+  dt_search: "Search your dictations",
+  dt_none: "Nothing dictated yet",
+  dt_none_sub: "Turn on dictation in the Mac app, hold ⌥ Space and talk. What you dictate shows up here.",
+  dt_in: "in {app}",
+  dt_text_only: "Text only",
+  dt_delete_ask: "Delete it?",
+  dt_more: "More",
+  s_send_audio: "Send the calls' audio",
+  s_send_audio_sub: "Off: only the transcript goes to your account, and the call can't be played back",
+  dc_send: "Keep in your account",
+  dc_send_sub: "Find them and play them back on the web, and let your agents read them",
+  dc_send_audio: "With the audio",
+  dc_send_audio_sub: "Off: only the text is kept",
+
   nav_all: "All meetings",
   welcome: "Your calls, written down.",
   signing_in: "Signing in…",

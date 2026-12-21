@@ -3,6 +3,7 @@ import "@recordem/ui/styles.css";
 import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Agents } from "./Agents";
+import { Dictations } from "./Dictations";
 import { completeSignIn, signedIn, signIn } from "./auth";
 import { Loading } from "./Frame";
 import { Home } from "./Home";
@@ -42,6 +43,7 @@ function App() {
     );
   }
   if (path.startsWith("/agents")) return <Agents />;
+  if (path.startsWith("/dictations")) return <Dictations />;
   if (path.startsWith("/settings")) return <Settings />;
   const m = path.match(/^\/m\/([0-9a-f-]{36})/);
   return m ? <MeetingPage key={m[1]} id={m[1]!} /> : <Home />;

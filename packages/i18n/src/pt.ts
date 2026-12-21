@@ -26,6 +26,25 @@ export const pt: Record<Key, string> = {
   // Portal: shell
   nav_agents: "Agentes",
   nav_settings: "Ajustes",
+
+  // Dictations (the portal's page, and the Mac app's settings for sending them)
+  nav_dictations: "Ditados",
+  dt_title: "Ditados",
+  dt_sub: "O que você ditou no Mac, com o áudio quando você envia. Só você vê.",
+  dt_search: "Buscar nos seus ditados",
+  dt_none: "Nada ditado ainda",
+  dt_none_sub: "Ligue o ditado no app do Mac, segure ⌥ Espaço e fale. O que você ditar aparece aqui.",
+  dt_in: "no {app}",
+  dt_text_only: "Só o texto",
+  dt_delete_ask: "Apagar?",
+  dt_more: "Mais",
+  s_send_audio: "Enviar o áudio das chamadas",
+  s_send_audio_sub: "Desligado: só a transcrição vai pra sua conta, e a chamada não pode ser ouvida de novo",
+  dc_send: "Guardar na sua conta",
+  dc_send_sub: "Encontre e ouça de novo na web, e deixe seus agentes lerem",
+  dc_send_audio: "Com o áudio",
+  dc_send_audio_sub: "Desligado: só o texto fica guardado",
+
   nav_all: "Todas as reuniões",
   welcome: "Suas chamadas, anotadas.",
   signing_in: "Entrando…",

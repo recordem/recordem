@@ -115,3 +115,13 @@ body { margin: 0; min-height: 100vh; background: var(--bg); overflow-wrap: anywh
 .rc .shared > .home-link { justify-self: start; }
 .rc .shared .meeting { max-width: none; }
 .rc .shared-cta { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-4); padding: var(--space-5); border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--surface); }
+
+/* Dictations */
+.rc .dictations .sub { margin-top: var(--space-4); }
+.rc .dictations .search { display: block; position: relative; }
+.rc .dictations .days { display: grid; gap: var(--space-6); }
+.rc .dictation { display: grid; gap: var(--space-2); padding: var(--space-3) var(--space-4); }
+.rc .dictation + .dictation { border-top: 1px solid var(--line); }
+.rc .dictation .said { font-size: var(--text-md); line-height: var(--lh-md); white-space: pre-wrap; overflow-wrap: anywhere; }
+.rc .dictation-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--space-2) var(--space-4); }
+.rc .dictation-foot .hstack { gap: var(--space-1); flex-wrap: wrap; }

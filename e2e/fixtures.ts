@@ -4,11 +4,14 @@ import { randomUUID } from "node:crypto";
 
 export const PASSWORD = "e2e-password-1";
 
+type Dictated = { text: string; app?: string | null; language?: string; at?: string; duration_ms?: number; audio?: boolean };
 type Call = { title?: string | null; said?: [who: string, text: string][]; minutes?: number; at?: string; app?: string; live?: boolean };
 export type User = {
   email: string;
   /** A call the recorder sent (recorder.js). */
   recorded: (call: Call) => Promise<{ meeting_id: string; recording_id: string }>;
+  /** A dictation the Mac app sent (recorder.js). */
+  dictated: (d: Dictated) => Promise<{ id: string }>;
 };
 
 export async function signUp(page: Page, email: string) {
@@ -33,7 +36,7 @@ export const test = base.extend<{ user: User }>({
     await page.addInitScript({ path: "recorder.js" });
     const email = `e2e+${randomUUID()}@recordem.dev`;
     await signUp(page, email);
-    await use({ email, recorded: (call) => page.evaluate((c) => (window as any).recorded(c), call) });
+    await use({ email, recorded: (call) => page.evaluate((c) => (window as any).recorded(c), call), dictated: (d) => page.evaluate((x) => (window as any).dictated(x), d) });
   },
 });
 export { expect };

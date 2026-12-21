@@ -235,6 +235,30 @@ r = await call("DELETE", `/v1/recordings/${rec3}`);
 step("delete a recording", r.status === 204 && (await call("GET", `/v1/recordings/${rec3}`)).status === 404);
 step("its emptied meeting is gone", (await call("GET", `/v1/meetings/${m3.meeting_id}`)).status === 404);
 
+// a call sent without its audio (the person turned it off) is complete with its transcript
+const textOnly = crypto.randomUUID();
+await call("POST", "/v1/recordings", { id: textOnly, started_at: new Date().toISOString(), title: "Text only", config: { tracks: [] } });
+await call("PUT", `/v1/recordings/${textOnly}/transcript`, { ended_at: new Date().toISOString(), segments: [seg(0, "mic", "Only words")] });
+const sentText = await (await call("GET", `/v1/recordings/${textOnly}`)).json() as { uploaded_at: string | null; tracks: unknown[] };
+step("a call sent without audio is uploaded with its transcript", !!sentText.uploaded_at && sentText.tracks.length === 0, sentText.uploaded_at);
+await call("DELETE", `/v1/recordings/${textOnly}`);
+
+// dictations: the Mac app keeps one with its audio, and its owner finds it by its words
+type Dictated = { id: string; text: string; app: string | null; audio: { bytes: number } | null };
+const dic = crypto.randomUUID();
+const said = { started_at: new Date().toISOString(), duration_ms: 2400, text: "Pode ser na quinta às três?", language: "pt", model: "whisper large-v3-turbo", app: "Slack" };
+r = await call("PUT", `/v1/dictations/${dic}`, said);
+const d1 = await r.json() as Dictated;
+step("keep a dictation", r.ok && d1.text === said.text && d1.app === "Slack" && d1.audio === null, d1);
+step("sent again, it is the same dictation", (await call("PUT", `/v1/dictations/${dic}`, said)).ok
+  && ((await (await call("GET", "/v1/dictations")).json()) as { items: Dictated[] }).items.filter((x) => x.id === dic).length === 1);
+r = await fetch(`${API}/v1/dictations/${dic}/audio`, { method: "PUT", headers: { ...auth.headers, "content-type": "audio/wav" }, body: new Uint8Array(64) });
+step("its audio", r.ok && ((await r.json()) as Dictated).audio?.bytes === 64);
+const du = await (await call("GET", `/v1/dictations/${dic}/audio/url`)).json() as { url: string };
+step("its audio plays from a short-lived link", (await fetch(du.url)).ok);
+const found = async (q: string, as = auth) => ((await (await fetch(`${API}/v1/dictations?q=${encodeURIComponent(q)}`, as)).json()) as { items: Dictated[] }).items.map((x) => x.id);
+step("found by its words", (await found("quinta")).includes(dic) && !(await found("sexta")).includes(dic));
+
 // 8. another person, in their own workspace, sees none of it
 jar.clear();
 let res2 = await go(`${AUTH}/api/auth/oauth2/authorize?${q}`);
@@ -252,6 +276,15 @@ const steal = await fetch(`${API}/v1/recordings`, { method: "POST", headers: { .
 step("other workspace: can't take the recording id", steal.status === 403);
 step("other workspace: can't share it", (await fetch(`${API}/v1/recordings/${recId}/share`, { method: "PUT", headers: { ...other.headers, "content-type": "application/json" }, body: "{}" })).status === 404);
 step("other workspace: can't delete it", (await fetch(`${API}/v1/recordings/${recId}`, { method: "DELETE", ...other })).status === 404);
+step("other workspace: a dictation is 404", (await fetch(`${API}/v1/dictations/${dic}`, other)).status === 404
+  && (await fetch(`${API}/v1/dictations/${dic}/audio/url`, other)).status === 404);
+step("other workspace: no dictations listed or found", ((await (await fetch(`${API}/v1/dictations`, other)).json()) as { items: unknown[] }).items.length === 0
+  && (await found("quinta", other)).length === 0);
+step("other workspace: can't take the dictation id", (await fetch(`${API}/v1/dictations/${dic}`, { method: "PUT", headers: { ...other.headers, "content-type": "application/json" }, body: JSON.stringify({ ...said, text: "mine" }) })).status === 403
+  && ((await (await call("GET", `/v1/dictations/${dic}`)).json()) as Dictated).text === said.text);
+step("other workspace: can't delete the dictation", (await fetch(`${API}/v1/dictations/${dic}`, { method: "DELETE", ...other })).status === 404);
+r = await call("DELETE", `/v1/dictations/${dic}`);
+step("delete a dictation, with its audio", r.status === 204 && (await call("GET", `/v1/dictations/${dic}`)).status === 404 && (await fetch(du.url)).status === 404);
 
 // 9. the owner deletes the whole meeting: recordings, transcript and audio go with it
 r = await call("DELETE", `/v1/meetings/${rec.meeting_id}`);

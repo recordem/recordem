@@ -117,3 +117,27 @@ export const webhooks = pgTable("webhooks", {
   failingSince: timestamp("failing_since", { withTimezone: true }),   // first failed delivery since the last success
   disabledAt: timestamp("disabled_at", { withTimezone: true }),       // after failing for 3 days
 }, (t) => [index("webhooks_workspace").on(t.workspaceId)]);
+
+/** What someone dictated in the Mac app, typed where their cursor was. Only its owner sees it, even in a shared
+ * workspace. The app picks the id, so a retry is the same dictation. Its audio, when sent, is in storage under
+ * `audio_key`. */
+export const dictations = pgTable("dictations", {
+  id: uuid("id").primaryKey(),
+  workspaceId: text("workspace_id").notNull(),
+  owner: text("owner").notNull(),
+  client: text("client"),
+  startedAt: timestamp("started_at", { withTimezone: true }).notNull(),
+  durationMs: integer("duration_ms").notNull(),
+  text: text("text").notNull(),
+  language: text("language"),
+  model: text("model"),
+  app: text("app"),
+  audioKey: text("audio_key"),
+  audioType: text("audio_type"),
+  audioBytes: integer("audio_bytes"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [
+  index("dictations_owner_started").on(t.workspaceId, t.owner, t.startedAt.desc(), t.id.desc()),
+  // Full-text search ('simple', like transcripts). The api's query repeats this expression exactly.
+  index("dictations_search").using("gin", sql`to_tsvector('simple', ${t.text})`),
+]);

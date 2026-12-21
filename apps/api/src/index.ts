@@ -7,6 +7,7 @@ import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { authenticate, requireScopes, type Env } from "./auth";
 import { mountCredentials } from "./credentials";
+import { mountDictations } from "./dictations";
 import { healthz } from "./health";
 import { serveProfiles } from "./profiles";
 import { liveMeetings, meetingPeople, mount } from "./recordings";
@@ -72,6 +73,7 @@ mountSearch(app, db);
 mountShares(app, db);
 mountWebhooks(app, db);
 mountCredentials(app);
+mountDictations(app, db);
 
 app.onError((e, c) => (e instanceof HTTPException ? e.getResponse() : (console.error(e), c.json({ error: "server_error", message: "unexpected error" }, 500))));
 

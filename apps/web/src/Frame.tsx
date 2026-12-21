@@ -11,6 +11,7 @@ export function Frame({ back = true, children }: { back?: boolean; children: Rea
       <header className="topbar">
         <a className="home-link" aria-label="Recordem" {...link("/")}><Logo /></a>
         <nav>
+          <a {...link("/dictations")}>{t("nav_dictations")}</a>
           <a {...link("/agents")}>{t("nav_agents")}</a>
           <a {...link("/settings")}>{t("nav_settings")}</a>
         </nav>

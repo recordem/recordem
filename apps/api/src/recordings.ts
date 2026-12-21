@@ -56,12 +56,13 @@ export function mount(app: OpenAPIHono<Env>, db: Db) {
   async function started(r: typeof recordings.$inferSelect, hadTranscript: boolean) {
     if (!hadTranscript) await publish(r.workspaceId, { type: "recording.started", meeting_id: r.meetingId, recording_id: r.id, data: recordingRefs(r) });
   }
-  /** recording.uploaded, once: when the final transcript and the mix track are both in, whichever came last. */
+  /** recording.uploaded, once: when the final transcript and the mix track are both in, whichever came last. A recording
+   * created asking for no audio (`config.tracks: []`, the person doesn't send it) is uploaded with its transcript. */
   async function uploaded(id: string) {
     const [done] = await db.update(recordings).set({ uploadedAt: new Date() }).where(and(
       eq(recordings.id, id), isNull(recordings.uploadedAt),
       sql`exists (select 1 from ${transcripts} where ${transcripts.recordingId} = ${id} and ${transcripts.status} = 'final')`,
-      sql`exists (select 1 from ${tracks} where ${tracks.recordingId} = ${id} and ${tracks.kind} = 'mix')`,
+      sql`(${recordings.config}->'tracks' = '[]'::jsonb or exists (select 1 from ${tracks} where ${tracks.recordingId} = ${id} and ${tracks.kind} = 'mix'))`,
     )).returning();
     if (done) await publish(done.workspaceId, { type: "recording.uploaded", meeting_id: done.meetingId, recording_id: done.id, data: recordingRefs(done) });
   }

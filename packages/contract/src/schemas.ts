@@ -74,7 +74,7 @@ export const Match = z.object({
 export const RecordingConfig = z.object({
   languages: z.array(z.string().max(8)).max(5).optional().openapi({ description: 'Spoken in the call, e.g. ["pt", "en"]; each turn is transcribed in one of them' }),
   live: z.boolean().optional().openapi({ description: "Send the transcript while the call goes on (transcript.live); default true" }),
-  tracks: z.array(z.enum(["mix", "mic_hq"])).max(2).optional().openapi({ description: "Audio kept after the call; default the recorder's setting" }),
+  tracks: z.array(z.enum(["mix", "mic_hq"])).max(2).optional().openapi({ description: "Audio kept after the call; default the recorder's setting. [] sends no audio: the recording is uploaded with its transcript" }),
   speakers: z.boolean().optional().openapi({ description: "Read who is in the call and who speaks from the call app; default true" }),
 }).openapi("RecordingConfig");
 
@@ -112,7 +112,7 @@ export const Recording = z.object({
   metadata: z.record(z.string(), z.string()).optional(),
   config: RecordingConfig.optional().openapi({ description: "What the creator asked to capture" }),
   user: z.string().nullable().optional().openapi({ description: "Who recorded it, as the creator named them (CreateRecording `user`)" }),
-  uploaded_at: datetime().nullable().optional().openapi({ description: "When the final transcript and the mix track were both in (event recording.uploaded)" }),
+  uploaded_at: datetime().nullable().optional().openapi({ description: "When the final transcript and the mix track were both in, or only the transcript for a recording created with `config.tracks: []` (event recording.uploaded)" }),
   failed: z.object({ at: datetime(), reason: z.string(), message: z.string().nullable() }).nullable().optional()
     .openapi({ description: "The recorder gave up on it (event recording.failed)" }),
 }).openapi("Recording");
@@ -228,6 +228,31 @@ export const TrackUrl = z.object({
   url: z.string().url().openapi({ description: "Short-lived; works in an <audio> element, no token needed" }),
   expires_at: datetime(),
 }).openapi("TrackUrl");
+
+/** A dictation: what someone said to be typed where their cursor was, kept with its audio when they send it. */
+export const Dictation = z.object({
+  id: z.string().uuid(),
+  owner: z.string().openapi({ description: "Who dictated it; only they see it" }),
+  started_at: datetime(),
+  duration_ms: z.number().int().min(0).openapi({ description: "From pressing the shortcut to letting go" }),
+  text: z.string().openapi({ description: "What was typed, after the hesitation sounds were left out" }),
+  language: z.string().nullable().openapi({ description: "Language it was written in, e.g. \"pt\"" }),
+  model: z.string().nullable().openapi({ description: "The speech model that wrote it" }),
+  app: z.string().nullable().openapi({ description: "The app it was typed into, as the Mac names it (\"Slack\")" }),
+  audio: z.object({ content_type: z.string(), bytes: z.number().int() }).nullable().openapi({ description: "Null when only the text was sent" }),
+  created_at: datetime(),
+}).openapi("Dictation");
+
+export const PutDictation = z.object({
+  started_at: datetime(),
+  duration_ms: Dictation.shape.duration_ms,
+  text: z.string().max(20_000),
+  language: z.string().max(8).nullish(),
+  model: z.string().max(100).nullish(),
+  app: z.string().max(100).nullish(),
+}).openapi("PutDictation");
+
+export const DictationAudioUrl = TrackUrl.openapi("DictationAudioUrl");
 
 export const StreamEvent = z.object({
   id: z.string().openapi({ description: "Event id (also the SSE id)" }),

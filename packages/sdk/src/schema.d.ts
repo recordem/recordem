@@ -107,6 +107,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/dictations/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A dictation */
+        get: operations["getDictation"];
+        /**
+         * Keep a dictation
+         * @description The Mac app picks the id, so sending it again changes nothing new. Only its owner can send it again.
+         */
+        put: operations["putDictation"];
+        post?: never;
+        /**
+         * Delete a dictation
+         * @description With its audio.
+         */
+        delete: operations["deleteDictation"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/machine-clients/{id}": {
         parameters: {
             query?: never;
@@ -213,6 +238,26 @@ export interface paths {
         post?: never;
         /** Stop sending to an endpoint */
         delete: operations["deleteWebhook"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/dictations/{id}/audio/url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * A short-lived URL for a dictation's audio
+         * @description For players that can't send a token (an <audio> element). 404 when only the text was sent.
+         */
+        get: operations["getDictationAudioUrl"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -343,6 +388,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/dictations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Your dictations, newest first
+         * @description Only the caller's own. With `q`, only those whose text has every word (whole words, any language, case-insensitive; "quoted words" as a phrase, -word excludes).
+         */
+        get: operations["listDictations"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/meetings": {
         parameters: {
             query?: never;
@@ -418,6 +483,26 @@ export interface paths {
          * @description Sets `source: user`; a final transcript delivered again keeps it. A label no segment has is not found.
          */
         patch: operations["nameSpeaker"];
+        trace?: never;
+    };
+    "/v1/dictations/{id}/audio": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Upload a dictation's audio
+         * @description After the dictation itself. Sending it again replaces it.
+         */
+        put: operations["putDictationAudio"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/v1/recordings/{id}/reader-dumps/{name}": {
@@ -703,7 +788,7 @@ export interface components {
             languages?: string[];
             /** @description Send the transcript while the call goes on (transcript.live); default true */
             live?: boolean;
-            /** @description Audio kept after the call; default the recorder's setting */
+            /** @description Audio kept after the call; default the recorder's setting. [] sends no audio: the recording is uploaded with its transcript */
             tracks?: ("mix" | "mic_hq")[];
             /** @description Read who is in the call and who speaks from the call app; default true */
             speakers?: boolean;
@@ -744,7 +829,7 @@ export interface components {
             user?: string | null;
             /**
              * Format: date-time
-             * @description When the final transcript and the mix track were both in (event recording.uploaded)
+             * @description When the final transcript and the mix track were both in, or only the transcript for a recording created with `config.tracks: []` (event recording.uploaded)
              */
             uploaded_at?: string | null;
             /** @description The recorder gave up on it (event recording.failed) */
@@ -816,6 +901,40 @@ export interface components {
             url: string;
             /** @description Which event types it gets */
             events: ("recording.created" | "recording.started" | "recording.ended" | "recording.uploaded" | "recording.failed" | "recording.stop_requested" | "recording.deleted" | "meeting.updated" | "meeting.deleted" | "transcript.live" | "transcript.final" | "transcript.speakers" | "participants.updated" | "track.ready" | "notes.ready")[];
+        };
+        Dictation: {
+            /** Format: uuid */
+            id: string;
+            /** @description Who dictated it; only they see it */
+            owner: string;
+            /** Format: date-time */
+            started_at: string;
+            /** @description From pressing the shortcut to letting go */
+            duration_ms: number;
+            /** @description What was typed, after the hesitation sounds were left out */
+            text: string;
+            /** @description Language it was written in, e.g. "pt" */
+            language: string | null;
+            /** @description The speech model that wrote it */
+            model: string | null;
+            /** @description The app it was typed into, as the Mac names it ("Slack") */
+            app: string | null;
+            /** @description Null when only the text was sent */
+            audio: {
+                content_type: string;
+                bytes: number;
+            } | null;
+            /** Format: date-time */
+            created_at: string;
+        };
+        DictationAudioUrl: {
+            /**
+             * Format: uri
+             * @description Short-lived; works in an <audio> element, no token needed
+             */
+            url: string;
+            /** Format: date-time */
+            expires_at: string;
         };
         Me: {
             /** @description The user id, or the client id for a machine token */
@@ -971,6 +1090,16 @@ export interface components {
             label: string;
             /** @description null or empty: the voice goes back to unnamed */
             name: string | null;
+        };
+        PutDictation: {
+            /** Format: date-time */
+            started_at: string;
+            /** @description From pressing the shortcut to letting go */
+            duration_ms: number;
+            text: string;
+            language?: string | null;
+            model?: string | null;
+            app?: string | null;
         };
         PutShare: {
             /**
@@ -1427,6 +1556,146 @@ export interface operations {
             };
             /** @description Token lacks a required scope */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getDictation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The dictation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Dictation"];
+                };
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Token lacks a required scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not found in this workspace */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    putDictation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PutDictation"];
+            };
+        };
+        responses: {
+            /** @description The dictation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Dictation"];
+                };
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Token lacks a required scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteDictation: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted, with its audio */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Token lacks a required scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not found in this workspace */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -1933,6 +2202,55 @@ export interface operations {
             };
         };
     };
+    getDictationAudioUrl: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The URL */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DictationAudioUrl"];
+                };
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Token lacks a required scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not found in this workspace */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     getMe: {
         parameters: {
             query?: never;
@@ -2336,6 +2654,58 @@ export interface operations {
             };
         };
     };
+    listDictations: {
+        parameters: {
+            query?: {
+                /** @description Words the text must have */
+                q?: string;
+                limit?: number;
+                /** @description `next` from the previous page */
+                cursor?: string;
+                /** @description Dictated at or after */
+                from?: string;
+                /** @description Dictated before */
+                to?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of dictations */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Dictation"][];
+                        /** @description Cursor for the next page; null at the end */
+                        next: string | null;
+                    };
+                };
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Token lacks a required scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     listMeetings: {
         parameters: {
             query?: {
@@ -2527,6 +2897,71 @@ export interface operations {
             };
             /** @description Not found in this workspace */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    putDictationAudio: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "audio/mp4": string;
+                "audio/ogg": string;
+                "audio/flac": string;
+                "audio/wav": string;
+            };
+        };
+        responses: {
+            /** @description The dictation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Dictation"];
+                };
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Token lacks a required scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not found in this workspace */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Unsupported audio type */
+            415: {
                 headers: {
                     [name: string]: unknown;
                 };

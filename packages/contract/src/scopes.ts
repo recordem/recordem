@@ -1,8 +1,8 @@
 // OAuth scopes the API understands. The identity provider advertises them; the API checks them per route.
 export const SCOPES = {
-  "meetings:read": "List and read meetings",
-  "meetings:write": "Create and change meetings and recordings",
-  "transcripts:read": "Read transcripts",
+  "meetings:read": "List and read meetings and your dictations",
+  "meetings:write": "Create and change meetings, recordings and your dictations",
+  "transcripts:read": "Read transcripts and what you dictated",
   "meetings:share": "Make and turn off links that show a recording's notes to anyone",
   "audio:read": "Download audio",
   "calendars:read": "Read connected calendars",
