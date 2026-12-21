@@ -79,7 +79,8 @@ pub struct Settings {
     /// Extra words for speech recognition, one per line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub vocabulary: Option<String>,
-    /// Speech recognition while the call goes on and after it: "whisper", "parakeet", "parakeet:ultra".
+    /// Speech recognition while the call goes on and after it: a model's id from `listModels` ("whisper",
+    /// "parakeet", "parakeet:ultra"…). It has to be downloaded (`downloadModel`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub asr_live: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -102,6 +103,11 @@ pub struct Settings {
     /// The name of the person on this computer, when the call app doesn't show it: their voice is the mic.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub self_name: Option<String>,
+    /// Who is signed in to the host, for one where that can change ("" = nobody); any text that tells people apart. A
+    /// recording keeps the owner it started with, and nothing of it is sent while someone else is here. Never set:
+    /// recordings have no owner and all of them are sent.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
     /// Watch for calls (`meeting-detected`); default true.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub detect: Option<bool>,
@@ -119,6 +125,21 @@ pub struct Ready {
     pub pending: Vec<Pending>,
 }
 
+/// A speech model a person can pick (`listModels`): its `id` is what `asrLive` / `asrFinal` take.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelInfo {
+    pub id: String,
+    pub name: String,
+    /// Its languages, then what it is good for ("25 European languages. Fast, a good pick overall").
+    pub about: String,
+    /// Bytes on disk, about.
+    pub size: u64,
+    /// 1 (slowest) to 5 (fastest) on an Apple Silicon Mac.
+    pub speed: u8,
+    pub installed: bool,
+}
+
 /// A recording not sent yet: waiting for a token (`setUploadToken`), or one that failed and is retried.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -128,7 +149,12 @@ pub struct Pending {
     pub started_at: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<String>,
-    /// Its token is missing or expired: send a fresh one with `setUploadToken`.
+    /// Whose it is (`owner` of the settings when it started). None: from before that was kept, or nobody was signed in;
+    /// `claimRecordings` gives it one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
+    /// It can't be sent as things are (its token is missing, expired, or for another server or person): send a fresh one
+    /// with `setUploadToken`.
     pub needs_token: bool,
     /// What the host gave `startRecording`, as it was.
     #[serde(default, skip_serializing_if = "Value::is_null")]
@@ -146,9 +172,44 @@ pub struct StartRecording {
     /// Its token comes later with `setUploadToken`; until then nothing is sent.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub recording_id: Option<String>,
+    /// Who the host started it for (`Settings::owner`, "" = nobody): refused when someone else signed in on the way here.
+    /// None: whoever is signed in.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
     /// Kept with the recording and given back in `pending`.
     #[serde(default, skip_serializing_if = "Value::is_null")]
     pub metadata: Value,
+}
+
+/// `startDictation`: what the person says until `stopDictation` comes back as text, for the host to put where it likes.
+/// It stays on this computer. While a call is being recorded, the recording has silence in its place.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct StartDictation {
+    /// The host's number for it, in every event about it.
+    pub id: u64,
+    /// Names and terms to expect, one per line.
+    #[serde(default)]
+    pub vocabulary: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum DictationState {
+    /// The microphone is open; comes again about ten times a second with its `level`.
+    Listening,
+    /// `text` is ready; empty when nothing was said.
+    Done,
+    Failed,
+}
+
+/// Which side of a call came out silent.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Silent {
+    Both,
+    Microphone,
+    SystemAudio,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -204,13 +265,19 @@ pub enum Event {
     MeetingClosed { window: Window },
     #[serde(rename_all = "camelCase")]
     RecordingStarted { window: Window, recording_id: String },
-    /// `warning`: a channel stayed silent (usually a missing permission). `error`: the capture failed.
+    /// The audio is closed: another recording may start, while this one's last live lines still come. `recording-ended`
+    /// follows, then its `upload-status`.
+    #[serde(rename_all = "camelCase")]
+    CaptureEnded { window: Window, recording_id: String },
+    /// `warning`: a channel stayed silent (usually a missing permission), `silent` which. `error`: the capture failed.
     #[serde(rename_all = "camelCase")]
     RecordingEnded {
         window: Window,
         recording_id: String,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         warning: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        silent: Option<Silent>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
     },
@@ -228,11 +295,32 @@ pub enum Event {
     /// `speaker.on` (who the call app shows speaking).
     #[serde(rename_all = "camelCase")]
     RealtimeEvent { window: Window, recording_id: String, event: String, data: Value },
+    /// How a dictation goes (`startDictation`). A cancelled one ends without a word.
+    #[serde(rename_all = "camelCase")]
+    Dictation {
+        id: u64,
+        state: DictationState,
+        /// How loud, 0 to 1, while listening.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        level: Option<f32>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        text: Option<String>,
+        /// The language recognized, when the model tells.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        language: Option<String>,
+        /// From `stopDictation` to the text, in ms.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        took_ms: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        error: Option<String>,
+    },
     PermissionStatus { permission: Permission, status: PermissionStatus },
     /// The recording's mic is silence (`setMuted`, or the call's own mute button).
     MuteStatus { window: Window, muted: bool },
-    /// `downloadModels`: bytes so far; `ready` once done.
+    /// `downloadModels` (no `model`) or `downloadModel` (that model's id): bytes so far; `ready` once done.
     ModelDownload {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
         done: u64,
         total: u64,
         ready: bool,
@@ -263,7 +351,8 @@ pub fn token_expiry(token: &str) -> Option<i64> {
     token_claims(token)?.get("exp")?.as_i64()
 }
 
-fn token_claims(token: &str) -> Option<Value> {
+/// What a token (a JWT) says. Not checked here, as above.
+pub fn token_claims(token: &str) -> Option<Value> {
     let payload = token.split('.').nth(1)?;
     serde_json::from_slice(&base64url(payload)?).ok()
 }

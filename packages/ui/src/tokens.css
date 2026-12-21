@@ -1,0 +1,168 @@
+/* Recordem's design tokens: one file for the site, the portal, the sign-in pages and the Mac app.
+
+   The theme follows the system. To force one, put data-theme="light" or data-theme="dark" on <html>, or on any element
+   (everything inside it follows). No light-dark(): the Mac app runs on macOS 14.4's WebKit, which doesn't have it, so the
+   dark values are written twice; tokens.test.ts checks that both copies agree, and that every text is readable. */
+
+:root {
+  /* Type */
+  --font-sans: "Instrument Sans", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, monospace;
+  --text-xs: 12px;  --lh-xs: 16px;
+  --text-sm: 13px;  --lh-sm: 18px;
+  --text-md: 15px;  --lh-md: 22px;
+  --text-lg: 17px;  --lh-lg: 26px;
+  --title-sm: 20px; --lh-title-sm: 26px;
+  --title-md: 26px; --lh-title-md: 32px;
+  --title-lg: 36px; --lh-title-lg: 40px;
+  --display: clamp(40px, 6.2vw, 76px); --lh-display: 1.02;
+  --weight-regular: 400; --weight-medium: 500; --weight-bold: 600;
+  --track-body: 0; --track-title: -0.02em; --track-display: -0.04em;
+
+  /* Space: multiples of 4 */
+  --space-0h: 2px; --space-1: 4px; --space-1h: 6px; --space-2: 8px; --space-3: 12px; --space-4: 16px;
+  --space-5: 20px; --space-6: 24px; --space-8: 32px; --space-10: 40px; --space-14: 56px; --space-20: 80px;
+
+  /* Corners. The inner one is the outer one minus the space between them. */
+  --radius-xs: 5px;   /* key, small badge, a stretch of the timeline */
+  --radius-sm: 8px;   /* button, field, list row */
+  --radius-md: 12px;  /* card, group of settings, calendar */
+  --radius-lg: 16px;  /* menu-bar panel, call card, window */
+  --radius-full: 999px;
+
+  /* Height of controls */
+  --control-sm: 28px; --control-md: 34px; --control-lg: 44px;
+
+  /* Motion */
+  --ease-out: cubic-bezier(0.2, 0.7, 0.2, 1);
+  --ease-in-out: cubic-bezier(0.5, 0, 0.2, 1);
+  --dur-1: 110ms;  /* hover, press */
+  --dur-2: 200ms;  /* opening a panel, changing tab */
+  --dur-3: 320ms;  /* a card that comes in */
+}
+
+:root, [data-theme="light"] {
+  --bg: #F7F7F5;
+  --surface: #FFFFFF;
+  --surface-2: #F0F0ED;
+  --surface-3: #E6E6E2;
+  --surface-float: #FFFFFF;
+  --line: #E3E3DF;
+  --line-strong: #C9C9C3;
+  --text: #1B1B19;
+  --text-2: #5B5B56;
+  --text-3: #6C6C66;
+  --primary: #1B1B19;
+  --primary-hover: #34342F;
+  --on-primary: #FFFFFF;
+  --rec: #CC291D;
+  --rec-fill: #CC291D;
+  --rec-fill-hover: #B12016;
+  --on-rec: #FFFFFF;
+  --rec-soft: #FDEEEC;
+  --focus: #2B6BE4;
+  --ok: #17784A;
+  --ok-fill: #17784A;
+  --ok-soft: #E4F3EA;
+  --warn: #8F5600;
+  --warn-soft: #FBEFD6;
+  --now: #FFF3C7;
+  --desk: #D3DAE1;
+  --voice-1: #2B60CF;
+  --voice-2: #17784A;
+  --voice-3: #935C00;
+  --voice-4: #7748C2;
+  --voice-5: #0C7285;
+  --voice-6: #B0327A;
+  --shadow-1: 0 1px 2px rgb(24 24 18 / 0.06);
+  --shadow-2: 0 1px 2px rgb(24 24 18 / 0.05), 0 6px 16px -4px rgb(24 24 18 / 0.10);
+  --shadow-3: 0 0 0 1px rgb(24 24 18 / 0.07), 0 4px 10px -2px rgb(24 24 18 / 0.08), 0 22px 48px -12px rgb(24 24 18 / 0.24);
+  --hairline: rgb(24 24 18 / 0.09);
+  color-scheme: light;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --bg: #121211;
+    --surface: #1B1B1A;
+    --surface-2: #252523;
+    --surface-3: #30302D;
+    --surface-float: #272725;
+    --line: #31312E;
+    --line-strong: #484843;
+    --text: #F3F3F0;
+    --text-2: #ABABA5;
+    --text-3: #95958F;
+    --primary: #F3F3F0;
+    --primary-hover: #DCDCD7;
+    --on-primary: #1B1B19;
+    --rec: #FF6F61;
+    --rec-fill: #D9362A;
+    --rec-fill-hover: #C02C21;
+    --on-rec: #FFFFFF;
+    --rec-soft: #3B1F1C;
+    --focus: #7DA7FF;
+    --ok: #5CCB98;
+    --ok-fill: #2E9A66;
+    --ok-soft: #1B3327;
+    --warn: #EDB04A;
+    --warn-soft: #3A2E14;
+    --now: #3B3418;
+    --desk: #20272E;
+    --voice-1: #86A8FF;
+    --voice-2: #5CCB98;
+    --voice-3: #EDB04A;
+    --voice-4: #BA9BF7;
+    --voice-5: #4CC3D6;
+    --voice-6: #F28BC0;
+    --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
+    --shadow-2: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 18px -4px rgb(0 0 0 / 0.45);
+    --shadow-3: 0 0 0 1px rgb(0 0 0 / 0.6), inset 0 1px 0 rgb(255 255 255 / 0.07), 0 6px 14px -2px rgb(0 0 0 / 0.4), 0 26px 56px -12px rgb(0 0 0 / 0.7);
+    --hairline: rgb(255 255 255 / 0.10);
+    color-scheme: dark;
+  }
+}
+
+[data-theme="dark"] {
+  --bg: #121211;
+  --surface: #1B1B1A;
+  --surface-2: #252523;
+  --surface-3: #30302D;
+  --surface-float: #272725;
+  --line: #31312E;
+  --line-strong: #484843;
+  --text: #F3F3F0;
+  --text-2: #ABABA5;
+  --text-3: #95958F;
+  --primary: #F3F3F0;
+  --primary-hover: #DCDCD7;
+  --on-primary: #1B1B19;
+  --rec: #FF6F61;
+  --rec-fill: #D9362A;
+  --rec-fill-hover: #C02C21;
+  --on-rec: #FFFFFF;
+  --rec-soft: #3B1F1C;
+  --focus: #7DA7FF;
+  --ok: #5CCB98;
+  --ok-fill: #2E9A66;
+  --ok-soft: #1B3327;
+  --warn: #EDB04A;
+  --warn-soft: #3A2E14;
+  --now: #3B3418;
+  --desk: #20272E;
+  --voice-1: #86A8FF;
+  --voice-2: #5CCB98;
+  --voice-3: #EDB04A;
+  --voice-4: #BA9BF7;
+  --voice-5: #4CC3D6;
+  --voice-6: #F28BC0;
+  --shadow-1: 0 1px 2px rgb(0 0 0 / 0.4);
+  --shadow-2: 0 1px 2px rgb(0 0 0 / 0.4), 0 8px 18px -4px rgb(0 0 0 / 0.45);
+  --shadow-3: 0 0 0 1px rgb(0 0 0 / 0.6), inset 0 1px 0 rgb(255 255 255 / 0.07), 0 6px 14px -2px rgb(0 0 0 / 0.4), 0 26px 56px -12px rgb(0 0 0 / 0.7);
+  --hairline: rgb(255 255 255 / 0.10);
+  color-scheme: dark;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root { --dur-1: 0ms; --dur-2: 0ms; --dur-3: 0ms; }
+}

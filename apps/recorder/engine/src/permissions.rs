@@ -152,6 +152,21 @@ fn automate(bundle_id: &str, ask: bool) -> Status {
     }
 }
 
+/// Whether macOS has yet to ask about this browser. It does so now, on its own time: the prompt waits for the person.
+pub fn asks_first(bundle_id: &str) -> bool {
+    static ASKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    use std::sync::atomic::Ordering::Relaxed;
+    let first = automate(bundle_id, false) == Status::NotAsked;
+    if first && !ASKING.swap(true, Relaxed) {
+        let id = bundle_id.to_string();
+        std::thread::spawn(move || {
+            automate(&id, true);
+            ASKING.store(false, Relaxed);
+        });
+    }
+    first
+}
+
 /// Automation, for the browsers that are running: granted if any of them allows it (the one with the call is what
 /// matters, and people use one), else the first one's answer.
 pub fn automation() -> Status {
@@ -186,7 +201,8 @@ pub fn request(id: &str) {
         // The tap shows macOS's prompt only when it was never decided; otherwise nothing happens, so the pane opens.
         "system_audio" => {
             request_system_audio();
-            if system_audio() != Status::Granted {
+            // Just refused: the host says what to do about it, before System Settings covers it.
+            if !matches!(system_audio(), Status::Granted | Status::Denied) {
                 open_settings(id);
             }
         }

@@ -1,58 +1,57 @@
 #!/usr/bin/env python3
-"""The app icons, drawn from the menu-bar glyph (icons/tray.png): five bars of a waveform and the record ring at the
-bottom right, cut out of the bars. Writes icons/ (the release, a red ring) and icons/dev/ (a dev build, violet), each
-with source.png (1024), icon.png (512), 32x32, 128x128, 128x128@2x and icon.icns, plus icons/dev/tray-rec.png (the
-menu bar while recording, violet). Needs Pillow: `python3 apps/recorder/scripts/icons.py`."""
+"""The app's icons, from the mark (MARK and MARK_SMALL in packages/ui/src/icons.ts: someone spoke, and it is written).
+Writes src-tauri/icons/ (the release: a red field, the mark in white) and icons/dev/ (a dev build: violet), each with
+source.png (1024), icon.png (512), 32x32, 128x128, 128x128@2x and icon.icns; tray.png, the mark in one colour for the
+menu bar (macOS tints it); and tray-rec.png, the dot beside the time while recording, red and violet.
+Needs Pillow: `python3 apps/recorder/scripts/icons.py`."""
 from pathlib import Path
 from PIL import Image, ImageDraw
 
 ICONS = Path(__file__).resolve().parent.parent / "src-tauri" / "icons"
-BG, BARS = (41, 37, 36, 255), (248, 248, 248, 255)
-RING = {"": (220, 38, 38, 255), "dev": (124, 58, 237, 255)}
-X = 4  # drawn at 4x, then scaled down: smooth edges
+FIELD = {"": "#D92D20", "dev": "#7C3AED"}
+X = 8  # drawn larger, then scaled down: smooth edges
 
-# The glyph in tray.png's 44 px grid: bars as (centre x, top, bottom), width 6; the ring's centre, radius, stroke; the
-# gap cut around it.
-BAR_W = 6
-BARS_44 = [(6, 17, 28), (14, 13, 32), (22, 8, 37), (30, 13, 32), (38, 17, 28)]
-RING_44 = (35.5, 35.5, 6.5, 3.0)
-GAP_44 = 1.6
+# On a 32 grid: the dot (centre, radius), the bars (x, y, width, height). Under 20 px, another drawing on a 16 grid, on whole pixels.
+MARK = ((8.5, 11, 5.5), [(17, 8, 12, 6), (3, 19.5, 20, 6)])
+MARK_SMALL = ((4.5, 5.5, 3), [(9, 4, 6, 3), (1.5, 10, 10.5, 3)])
 
 
-def draw(ring):
-    size = 1024 * X
-    im = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-    d = ImageDraw.Draw(im)
-    m = 64 * X
-    d.rounded_rectangle((m, m, size - m, size - m), radius=200 * X, fill=BG)
-    # The glyph spans x 3..41, y 8..42 of the grid: centred in the square, ~60% of its width.
-    s = 0.6 * (size - 2 * m) / 38
-    ox, oy = size / 2 - 22 * s, size / 2 - 25 * s
-    for cx, top, bottom in BARS_44:
-        x0, x1 = ox + (cx - BAR_W / 2) * s, ox + (cx + BAR_W / 2) * s
-        d.rounded_rectangle((x0, oy + top * s, x1, oy + bottom * s), radius=BAR_W / 2 * s, fill=BARS)
-    cx, cy, r, w = (v * s for v in RING_44)
-    cx, cy = ox + cx, oy + cy
-    g = GAP_44 * s
-    d.ellipse((cx - r - g, cy - r - g, cx + r + g, cy + r + g), fill=BG)
-    d.ellipse((cx - r, cy - r, cx + r, cy + r), outline=ring, width=round(w))
+def draw(d, mark, x, y, k, fill):
+    (cx, cy, r), bars = mark
+    d.ellipse((x + (cx - r) * k, y + (cy - r) * k, x + (cx + r) * k, y + (cy + r) * k), fill=fill)
+    for bx, by, w, h in bars:
+        d.rounded_rectangle((x + bx * k, y + by * k, x + (bx + w) * k, y + (by + h) * k), radius=h * k / 2, fill=fill)
+
+
+def canvas(w, h=None):
+    im = Image.new("RGBA", (w * X, (h or w) * X), (0, 0, 0, 0))
+    return im, ImageDraw.Draw(im)
+
+
+def app(field):
+    im, d = canvas(1024)
+    d.rounded_rectangle((64 * X, 64 * X, 960 * X, 960 * X), radius=208 * X, fill=field)
+    draw(d, MARK, 208 * X, 220 * X, 19 * X, "#FFFFFF")
     return im.resize((1024, 1024), Image.LANCZOS)
 
 
-def write(dir, ring):
+def write(dir, field):
     dir.mkdir(exist_ok=True)
-    src = draw(ring)
+    src = app(field)
     src.save(dir / "source.png")
     for name, px in [("icon.png", 512), ("32x32.png", 32), ("128x128.png", 128), ("128x128@2x.png", 256)]:
         src.resize((px, px), Image.LANCZOS).save(dir / name)
     src.save(dir / "icon.icns", sizes=[(16, 16), (32, 32), (64, 64), (128, 128), (256, 256), (512, 512), (1024, 1024)])
 
 
-write(ICONS, RING[""])
-write(ICONS / "dev", RING["dev"])
+write(ICONS, FIELD[""])
+write(ICONS / "dev", FIELD["dev"])
 
-# The menu bar while a dev build records: tray-rec.png's red, violet.
-alpha = Image.open(ICONS / "tray-rec.png").convert("RGBA").getchannel("A")
-violet = Image.new("RGBA", alpha.size, RING["dev"])
-violet.putalpha(alpha)
-violet.save(ICONS / "dev" / "tray-rec.png")
+# The menu bar shows them 18 points tall, so at 2x a unit of the 16 grid is two whole pixels, with a point around it.
+im, d = canvas(36)
+draw(d, MARK_SMALL, 2 * X, 3 * X, 2 * X, "#000000")
+im.resize((36, 36), Image.LANCZOS).save(ICONS / "tray.png")
+for dir, color in [(ICONS, "#FF3B30"), (ICONS / "dev", FIELD["dev"])]:
+    im, d = canvas(24, 36)
+    d.ellipse((3 * X, 9 * X, 21 * X, 27 * X), fill=color)
+    im.resize((24, 36), Image.LANCZOS).save(dir / "tray-rec.png")

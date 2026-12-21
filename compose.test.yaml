@@ -21,6 +21,13 @@ x-app: &app
     LLM_BASE_URL: http://localhost:39430/v1
     LLM_MODEL: fake
     LLM_API_KEY: fake
+    MEASUREMENT_URL: http://localhost:39430/measured
+    MEASUREMENT_KEY: fake
+    MEASUREMENT_EVERY_MS: "2000"
+    TELEGRAM_API: http://localhost:39430/telegram
+    TELEGRAM_BOT_TOKEN: fake
+    TELEGRAM_CHAT_ID: "1"
+    TEAM_EVERY_MS: "1000"
 
 services:
   postgres:
@@ -41,7 +48,7 @@ services:
     <<: *app
     build:
       context: .
-      args: { AUTH_URL: "http://localhost:39410", API_URL: "http://localhost:39411", MCP_URL: "http://localhost:39414" }
+      args: { AUTH_URL: "http://localhost:39410", API_URL: "http://localhost:39411", MCP_URL: "http://localhost:39414", SITE_DOMAIN: localhost }
     command: bun run db:migrate
     depends_on: { postgres: { condition: service_healthy } }
   auth:
@@ -75,12 +82,18 @@ services:
     command: bun apps/web/serve.ts
     healthcheck: { test: "bun -e \"process.exit((await fetch('http://localhost:39412/healthz')).ok ? 0 : 1)\"", interval: 2s, retries: 30 }
     depends_on: { postgres: { condition: service_healthy } }
+  site:
+    <<: *app
+    command: bun apps/site/serve.ts
+    healthcheck: { test: "bun -e \"process.exit((await fetch('http://localhost:39415/healthz')).ok ? 0 : 1)\"", interval: 2s, retries: 30 }
+    depends_on: { postgres: { condition: service_healthy } }
 
   # The tests themselves, run one at a time by bin/verify.
   smoke:
     <<: *app
     profiles: [tests]
     user: root # it builds the CLI in packages/cli
+    environment: { <<: *env, MEASURED_URL: "http://localhost:39430/measured" }
     command: sh -ec "for t in smoke agents sdk; do bun scripts/$$t.ts; done"
     volumes: ["./scripts:/app/scripts:ro"]
   e2e:
@@ -109,9 +122,9 @@ x-verify:
   name: recordem
   network: postgres
   build: [migrate]                  # the app's image (every service runs it); suites' own images are added
-  start: [auth, api, mcp, worker, web]
+  start: [auth, api, mcp, worker, web, site]
   open: http://localhost:39412
-  logs: [auth, api, mcp, worker, web, migrate]
+  logs: [auth, api, mcp, worker, web, site, migrate]
   suites:
     smoke: { service: smoke }       # the API, agents and SDK smokes
     e2e: { service: e2e, command: [npx, playwright, test], results: /e2e/results, args: true }

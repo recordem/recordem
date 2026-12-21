@@ -25,6 +25,7 @@
               "meetings:read": "List and read meetings",
               "meetings:write": "Create and change meetings and recordings",
               "transcripts:read": "Read transcripts",
+              "meetings:share": "Make and turn off links that show a recording's notes to anyone",
               "audio:read": "Download audio",
               "calendars:read": "Read connected calendars",
               "claims:write": "Claim meetings for an integration",
@@ -38,6 +39,7 @@
               "meetings:read": "List and read meetings",
               "meetings:write": "Create and change meetings and recordings",
               "transcripts:read": "Read transcripts",
+              "meetings:share": "Make and turn off links that show a recording's notes to anyone",
               "audio:read": "Download audio",
               "calendars:read": "Read connected calendars",
               "claims:write": "Claim meetings for an integration",
@@ -1019,6 +1021,13 @@
             "type": "boolean",
             "description": "It is being recorded now"
           },
+          "people": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Who else was in it, by name: everyone the call app listed and every voice with a name, without whoever recorded it"
+          },
           "created_at": {
             "type": "string",
             "format": "date-time"
@@ -1031,6 +1040,7 @@
           "starts_at",
           "ends_at",
           "live",
+          "people",
           "created_at"
         ]
       },
@@ -1118,6 +1128,158 @@
         "required": [
           "title",
           "points"
+        ]
+      },
+      "Share": {
+        "type": "object",
+        "properties": {
+          "recording_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "token": {
+            "type": "string",
+            "description": "What the link carries; whoever has it can read what is shared (getShared)"
+          },
+          "transcript": {
+            "type": "boolean",
+            "description": "The transcript is shown too, not only the notes"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "recording_id",
+          "token",
+          "transcript",
+          "created_at"
+        ]
+      },
+      "Shared": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "starts_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "ends_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "notes": {
+            "type": "object",
+            "properties": {
+              "summary": {
+                "type": "string"
+              },
+              "action_items": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ActionItem"
+                }
+              },
+              "topics": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/Topic"
+                }
+              },
+              "language": {
+                "type": [
+                  "string",
+                  "null"
+                ],
+                "description": "What they are written in: the transcript's language"
+              }
+            },
+            "required": [
+              "summary",
+              "action_items",
+              "topics",
+              "language"
+            ]
+          },
+          "transcript": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "people": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "key": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "null: a voice nobody named"
+                    }
+                  },
+                  "required": [
+                    "key",
+                    "name"
+                  ]
+                },
+                "description": "Whose voices they are, in the order they first spoke"
+              },
+              "lines": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "start_ms": {
+                      "type": "integer"
+                    },
+                    "end_ms": {
+                      "type": "integer"
+                    },
+                    "person": {
+                      "type": "string",
+                      "description": "`key` in people"
+                    },
+                    "text": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "start_ms",
+                    "end_ms",
+                    "person",
+                    "text"
+                  ]
+                }
+              }
+            },
+            "required": [
+              "people",
+              "lines"
+            ],
+            "description": "null when only the notes are shared"
+          }
+        },
+        "required": [
+          "title",
+          "starts_at",
+          "ends_at",
+          "notes",
+          "transcript"
         ]
       },
       "TrackUrl": {
@@ -1291,6 +1453,16 @@
           "label",
           "name"
         ]
+      },
+      "PutShare": {
+        "type": "object",
+        "properties": {
+          "transcript": {
+            "type": "boolean",
+            "default": false,
+            "description": "Show the transcript too; default only the notes"
+          }
+        }
       },
       "FinalTranscript": {
         "type": "object",
@@ -2560,6 +2732,237 @@
         }
       }
     },
+    "/v1/recordings/{id}/share": {
+      "delete": {
+        "operationId": "deleteShare",
+        "tags": [
+          "sharing"
+        ],
+        "summary": "Turn a recording's link off",
+        "description": "It stops working at once. Shared again, the recording gets another link.",
+        "security": [
+          {
+            "oauth2": [
+              "meetings:share"
+            ]
+          }
+        ],
+        "x-scopes": [
+          "meetings:share"
+        ],
+        "x-upload": false,
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Off"
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token lacks a required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found in this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "getShare",
+        "tags": [
+          "sharing"
+        ],
+        "summary": "A recording's link, when it has one",
+        "security": [
+          {
+            "oauth2": [
+              "meetings:share"
+            ]
+          }
+        ],
+        "x-scopes": [
+          "meetings:share"
+        ],
+        "x-upload": false,
+        "description": "Only for who recorded it. Not found when it isn't shared. Reading the link is sharing too: whoever has it can read the notes.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The link",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Share"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token lacks a required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found in this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "putShare",
+        "tags": [
+          "sharing"
+        ],
+        "summary": "Share a recording's notes by link",
+        "security": [
+          {
+            "oauth2": [
+              "meetings:share"
+            ]
+          }
+        ],
+        "x-scopes": [
+          "meetings:share"
+        ],
+        "x-upload": false,
+        "description": "Only who recorded it, once its notes are ready. Anyone with the link reads the notes, and the transcript when asked for, without an account; never the audio. Called again, it keeps the same link and changes what it shows.",
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PutShare"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The link",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Share"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token lacks a required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found in this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "There are no notes yet",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/webhooks/{id}": {
       "delete": {
         "operationId": "deleteWebhook",
@@ -2738,6 +3141,60 @@
           },
           "404": {
             "description": "Not found in this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/shared/{token}": {
+      "get": {
+        "operationId": "getShared",
+        "tags": [
+          "sharing"
+        ],
+        "summary": "What a link shows",
+        "description": "Public: the link is the permission.",
+        "x-public": true,
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[\\w-]{20,64}$"
+            },
+            "required": true,
+            "name": "token",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The shared notes",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Shared"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a link's token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such link, or it was turned off",
             "content": {
               "application/json": {
                 "schema": {

@@ -1,4 +1,24 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
-  <url><loc>https://recordem.dev/</loc></url>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
+  <url>
+    <loc>https://recordem.dev/</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://recordem.dev/" />
+    <xhtml:link rel="alternate" hreflang="pt" href="https://recordem.dev/pt" />
+    <xhtml:link rel="alternate" hreflang="es" href="https://recordem.dev/es" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://recordem.dev/" />
+  </url>
+  <url>
+    <loc>https://recordem.dev/pt</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://recordem.dev/" />
+    <xhtml:link rel="alternate" hreflang="pt" href="https://recordem.dev/pt" />
+    <xhtml:link rel="alternate" hreflang="es" href="https://recordem.dev/es" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://recordem.dev/" />
+  </url>
+  <url>
+    <loc>https://recordem.dev/es</loc>
+    <xhtml:link rel="alternate" hreflang="en" href="https://recordem.dev/" />
+    <xhtml:link rel="alternate" hreflang="pt" href="https://recordem.dev/pt" />
+    <xhtml:link rel="alternate" hreflang="es" href="https://recordem.dev/es" />
+    <xhtml:link rel="alternate" hreflang="x-default" href="https://recordem.dev/" />
+  </url>
 </urlset>

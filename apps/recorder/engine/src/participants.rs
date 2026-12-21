@@ -37,6 +37,9 @@ pub struct Line {
     /// The call window's title (for its name, which may show up after the recording started); not in the file.
     #[serde(skip)]
     pub title: Option<String>,
+    /// Who was signed in when the recording started: the person on this Mac, when the app never says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub account: Option<String>,
 }
 
 impl Line {
@@ -102,6 +105,7 @@ fn line(t_ms: u64, s: &Scrape) -> Line {
         muted: s.participants.iter().filter(|p| p.muted == Some(true)).map(|p| p.name.clone()).collect(),
         self_name: s.self_name.clone(),
         title: s.window_title.clone(),
+        account: None,
     }
 }
 
@@ -112,7 +116,8 @@ pub fn watch(bundle: String, dir: PathBuf, started: Instant, stop: CancellationT
     if all.for_app(&bundle, None).is_empty() {
         return;
     }
-    REPORTS.lock().unwrap().clear();
+    // Whose recording it is, as it starts: someone else may be signed in by its end.
+    let account = crate::config::load().account;
     std::thread::spawn(move || {
         let Ok(mut file) = std::fs::File::create(dir.join("speakers.jsonl")) else { return };
         let mut monitor = Monitor::default();
@@ -208,7 +213,7 @@ pub fn watch(bundle: String, dir: PathBuf, started: Instant, stop: CancellationT
                         p.speaking = p.classes.iter().any(|c| c == class);
                     }
                 }
-                let l = line(t_ms, &s);
+                let l = Line { account: Some(account.clone()).filter(|a| !a.is_empty()), ..line(t_ms, &s) };
                 *latest.lock().unwrap() = Some(l.clone());
                 let same = last.as_ref().is_some_and(|p| Line { t_ms, title: l.title.clone(), ..p.clone() } == l);
                 if !same || written.elapsed() >= HEARTBEAT {
@@ -228,7 +233,7 @@ pub fn watch(bundle: String, dir: PathBuf, started: Instant, stop: CancellationT
 /// name they signed in to Recordem with. Their voice is the mic channel, never a "system" voice.
 fn me(lines: &[Line]) -> Option<String> {
     lines.iter().rev().find_map(|l| l.self_name.clone()).or_else(|| {
-        let account = crate::config::load().account;
+        let account = lines.iter().rev().find_map(|l| l.account.clone())?;
         account.split(" (").next().map(str::trim).filter(|n| !n.is_empty()).map(String::from)
     })
 }
@@ -376,10 +381,10 @@ mod tests {
         for t in (0..10_000).step_by(500) {
             // The person on this Mac talks over Ana now and then: never a system voice.
             let speaking = if t % 2000 == 0 { vec!["Ana Souza".into(), "Bruno Lima".into()] } else { vec!["Ana Souza".into()] };
-            lines.push(Line { t_ms: t, visible: true, speaking, people: vec![], muted: vec![], self_name: Some("Bruno Lima".into()), title: None });
+            lines.push(Line { t_ms: t, visible: true, speaking, people: vec![], muted: vec![], self_name: Some("Bruno Lima".into()), title: None, account: None });
         }
         for t in (10_000..20_000).step_by(500) {
-            lines.push(Line { t_ms: t, visible: true, speaking: vec!["Carla Dias".into()], people: vec![], muted: vec![], self_name: None, title: None });
+            lines.push(Line { t_ms: t, visible: true, speaking: vec!["Carla Dias".into()], people: vec![], muted: vec![], self_name: None, title: None, account: None });
         }
         let mic = Segment { channel: "mic".into(), ..seg("mic", 2_000, 3_000) };
         let mut segs = [seg("system:1", 300, 9_800), seg("system:2", 10_300, 19_800), seg("system:3", 4_000, 4_400), mic];
@@ -394,7 +399,7 @@ mod tests {
     fn a_one_on_one_is_named_without_anyone_shown_speaking() {
         // Another tab in front: the call is listed, nobody is shown speaking.
         let lines: Vec<Line> = (0..30)
-            .map(|i| Line { t_ms: i * 1_000, visible: true, speaking: vec![], people: vec!["Ana Souza".into(), "Bruno Lima".into()], muted: vec![], self_name: Some("Bruno Lima".into()), title: None })
+            .map(|i| Line { t_ms: i * 1_000, visible: true, speaking: vec![], people: vec!["Ana Souza".into(), "Bruno Lima".into()], muted: vec![], self_name: Some("Bruno Lima".into()), title: None, account: None })
             .collect();
         let mut segs = [seg("system:1", 1_000, 13_000), seg("system:1", 15_000, 25_000)];
         let names = name_lines(&lines, &mut segs);
@@ -407,7 +412,7 @@ mod tests {
         let mut lines = vec![];
         for t in (0..20_000).step_by(500) {
             let who = if t < 10_000 { "Carla Dias" } else { "Ana Souza" };
-            lines.push(Line { t_ms: t, visible: t < 15_000, speaking: vec![who.into()], people: vec![], muted: vec![], self_name: None, title: None });
+            lines.push(Line { t_ms: t, visible: t < 15_000, speaking: vec![who.into()], people: vec![], muted: vec![], self_name: None, title: None, account: None });
         }
         let unnamed = |s, e| Segment { speaker: None, ..seg("", s, e) };
         let mut segs = vec![unnamed(1_000, 4_000), unnamed(10_500, 13_000), unnamed(5_000, 8_000), unnamed(16_000, 19_000)];
@@ -450,8 +455,16 @@ mod tests {
     }
 
     #[test]
+    fn who_is_on_this_mac_is_who_started_the_recording() {
+        crate::config::apply(&recordem_desktop::Settings { self_name: Some("Bia Reis (bia@example.com)".into()), ..Default::default() });
+        let line = |account: Option<&str>| Line { t_ms: 0, visible: true, speaking: vec![], people: vec![], muted: vec![], self_name: None, title: None, account: account.map(String::from) };
+        assert_eq!(me(&[line(Some("Ana Souza (ana@example.com)"))]).as_deref(), Some("Ana Souza"));
+        assert_eq!(me(&[line(None)]), None, "never whoever happens to be signed in by then");
+    }
+
+    #[test]
     fn unreadable_times_are_no_evidence() {
-        let lines: Vec<Line> = (0..20).map(|i| Line { t_ms: i * 500, visible: false, speaking: vec![], people: vec![], muted: vec![], self_name: None, title: None }).collect();
+        let lines: Vec<Line> = (0..20).map(|i| Line { t_ms: i * 500, visible: false, speaking: vec![], people: vec![], muted: vec![], self_name: None, title: None, account: None }).collect();
         let mut segs = [seg("system:1", 0, 9_000)];
         assert!(name_lines(&lines, &mut segs).is_empty());
         assert_eq!(segs[0].speaker.as_deref(), Some("system:1"), "the voice stays");

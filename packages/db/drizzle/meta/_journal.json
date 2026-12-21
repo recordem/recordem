@@ -57,6 +57,13 @@
       "when": 1792526156755,
       "tag": "0007_recording_upload",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1797691749245,
+      "tag": "0008_shares",
+      "breakpoints": true
     }
   ]
 }

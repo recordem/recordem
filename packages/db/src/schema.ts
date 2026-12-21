@@ -1,6 +1,6 @@
 // The api database. Workspaces and users live in the identity provider: here they are only ids (text, as issued).
 import { sql } from "drizzle-orm";
-import { index, integer, jsonb, pgTable, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
+import { boolean, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uuid } from "drizzle-orm/pg-core";
 
 export const meetings = pgTable("meetings", {
   id: uuid("id").primaryKey().defaultRandom(),
@@ -81,6 +81,16 @@ export const notes = pgTable("notes", {
   topics: jsonb("topics").$type<Topic[]>().notNull(),
   language: text("language"),
   model: text("model").notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** A link that shows a recording's notes to whoever has it (apps/api/src/shares.ts). One per recording; no row, not shared. */
+export const shares = pgTable("shares", {
+  recordingId: uuid("recording_id").primaryKey().references(() => recordings.id, { onDelete: "cascade" }),
+  workspaceId: text("workspace_id").notNull(),
+  token: text("token").notNull().unique(),
+  transcript: boolean("transcript").notNull().default(false),
+  createdBy: text("created_by").notNull(),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 

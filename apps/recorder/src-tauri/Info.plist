@@ -3,13 +3,13 @@
 <plist version="1.0">
   <dict>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Records your voice during a call. The transcript and audio go to your Recordem server.</string>
+    <string>Your voice in a call: the audio and the transcript go to your Recordem server. What you dictate stays on this Mac.</string>
     <key>NSAudioCaptureUsageDescription</key>
-    <string>Records the call's audio (the other participants). The transcript and audio go to your Recordem server.</string>
+    <string>The other people in a call: the audio and the transcript go to your Recordem server.</string>
     <key>NSLocalNetworkUsageDescription</key>
     <string>Connects to your Recordem server when it runs on your local network.</string>
     <key>NSAppleEventsUsageDescription</key>
-    <string>Reads the link of the meeting tab in your browser, so the recording lands on the right meeting.</string>
+    <string>Reads the link of the meeting's tab, so the recording lands on the right meeting.</string>
     <key>LSUIElement</key>
     <false/>
   </dict>

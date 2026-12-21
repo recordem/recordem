@@ -1,13 +1,13 @@
 import { createHmac } from "node:crypto";
-import { expect, PASSWORD, signUp, test } from "../fixtures";
+import { expect, PASSWORD, signOut, signUp, test } from "../fixtures";
 
 test("signs out, and back in with the same account", { tag: "@critical" }, async ({ page, user }) => {
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await signOut(page);
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.getByLabel("Email").fill(user.email);
   await page.getByLabel("Password").fill("not-the-password");
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.locator(".error")).toBeVisible();
+  await expect(page.getByRole("alert")).toHaveText("That email and password don't match.");
 
   await page.getByLabel("Email").fill(user.email);
   await page.getByLabel("Password").fill(PASSWORD);
@@ -42,7 +42,7 @@ test("makes a key, shown once, and revokes it", async ({ page, user }) => {
 });
 
 test("signs in on a page left open for more than ten minutes", async ({ page, user }) => {
-  await page.getByRole("button", { name: "Sign out" }).click();
+  await signOut(page);
   await page.getByRole("button", { name: "Sign in" }).click();
   await page.getByLabel("Email").waitFor();
   // The page's address as it is ten minutes later: signed by the server (compose.test.yaml's secret), past its `exp`.
@@ -56,7 +56,7 @@ test("signs in on a page left open for more than ten minutes", async ({ page, us
   await page.getByLabel("Email").fill(user.email);
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Settings" })).toBeVisible();
 });
 
 test("going back after signing in isn't an error", async ({ page, user }) => {
@@ -69,8 +69,7 @@ test("signing out signs out the other tabs", async ({ page, user, context }) => 
   const other = await context.newPage();
   await other.goto("/");
   await expect(other.getByRole("link", { name: "Private talk" })).toBeVisible();
-  await page.getByRole("button", { name: "Sign out" }).click();
-  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+  await signOut(page);
   await expect(other.getByRole("link", { name: "Private talk" })).toHaveCount(0);
 });
 
@@ -103,8 +102,7 @@ test("a key that couldn't be copied isn't called copied", async ({ page, user })
 });
 
 test("signing in as someone else leaves nothing of the first person in the other tabs", async ({ page, user, context }) => {
-  await page.getByRole("button", { name: "Sign out" }).click();
-  await expect(page.getByRole("button", { name: "Sign in" })).toBeVisible();
+  await signOut(page);
   await signUp(page, `second+${user.email}`);
   await user.recorded({ title: "Private talk", said: [["me", "Hello."]] });
   const other = await context.newPage();
@@ -116,6 +114,6 @@ test("signing in as someone else leaves nothing of the first person in the other
   await page.getByLabel("Email").fill(user.email);
   await page.getByLabel("Password").fill(PASSWORD);
   await page.getByRole("button", { name: "Sign in" }).click();
-  await expect(page.getByRole("button", { name: "Sign out" })).toBeVisible();
+  await expect(page.getByRole("link", { name: "Settings" })).toBeVisible();
   await expect(other.getByRole("link", { name: "Private talk" })).toHaveCount(0);
 });

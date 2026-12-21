@@ -4,11 +4,72 @@
 // idempotent, so a retry after a failure resends safely.
 use serde::{Deserialize, Serialize};
 
-/// Where a recording goes: the API, and the recording's upload token.
+/// A recording's upload token, with whose recording it is and which server gave it.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Pass {
+    pub owner: Option<String>,
+    /// None: from before it was kept.
+    pub server: Option<String>,
+    pub token: Option<String>,
+}
+
+/// Where a recording goes. Everything the engine sends about a recording takes one, and `Pass::target` is the only place
+/// that makes one: whose it is and where it may go is decided there, just before each request, and nowhere else.
 #[derive(Debug, Clone)]
 pub struct Target {
-    pub api_url: String,
-    pub token: String,
+    api_url: String,
+    token: String,
+}
+
+/// It can't be sent now. The host gives a fresh token when that can change (`setUploadToken`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Held {
+    Owner,
+    Server,
+    Expired,
+    NoToken,
+}
+
+impl std::fmt::Display for Held {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Held::Owner => "it belongs to someone who isn't signed in",
+            Held::Server => "its upload token is for another server",
+            Held::Expired => "the upload token expired",
+            Held::NoToken => "no upload token yet",
+        })
+    }
+}
+
+impl std::error::Error for Held {}
+
+impl Pass {
+    /// Whether it is of whoever is signed in now. Where nobody ever signs in, every recording is.
+    pub fn is_theirs(&self, now: &crate::config::Config) -> bool {
+        now.owner.as_deref().is_none_or(|o| !o.is_empty() && self.owner.as_deref() == Some(o))
+    }
+
+    pub fn target(&self) -> Result<Target, Held> {
+        self.target_in(&crate::config::load())
+    }
+
+    fn target_in(&self, now: &crate::config::Config) -> Result<Target, Held> {
+        if !self.is_theirs(now) {
+            return Err(Held::Owner);
+        }
+        let token = self.token.clone().ok_or(Held::NoToken)?;
+        match self.server.as_deref() {
+            Some(s) if s != now.api_url => return Err(Held::Server),
+            // Nobody knows any more. A host where people change gets a token for where they are now.
+            None if now.owner.is_some() => return Err(Held::Server),
+            _ => {}
+        }
+        // Good for at least another minute.
+        if recordem_desktop::token_expiry(&token).is_some_and(|exp| exp < chrono::Utc::now().timestamp() + 60) {
+            return Err(Held::Expired);
+        }
+        Ok(Target { api_url: now.api_url.clone(), token })
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -183,4 +244,44 @@ pub async fn put_reader_dump(c: &Target, id: &str, name: &str, body: Vec<u8>) ->
         .await?;
     check(r).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::config::Config;
+
+    fn now(owner: Option<&str>, server: &str) -> Config {
+        Config { owner: owner.map(String::from), api_url: server.into(), ..Default::default() }
+    }
+
+    fn pass(owner: Option<&str>, server: Option<&str>) -> Pass {
+        Pass { owner: owner.map(String::from), server: server.map(String::from), token: Some("x.e30.x".into()) }
+    }
+
+    #[test]
+    fn a_recording_goes_only_to_its_owner_s_server_while_they_are_signed_in() {
+        let hers = pass(Some("ana"), Some("https://a"));
+        assert_eq!(hers.target_in(&now(Some("ana"), "https://a")).unwrap().api_url, "https://a");
+        for (owner, server, why) in [
+            (Some("bia"), "https://a", Held::Owner),
+            (Some("bia"), "https://b", Held::Owner),
+            (Some(""), "https://a", Held::Owner),
+            (Some("ana"), "https://b", Held::Server),
+        ] {
+            assert_eq!(hers.target_in(&now(owner, server)).unwrap_err(), why, "{owner:?} {server}");
+        }
+        assert_eq!(pass(None, Some("https://a")).target_in(&now(Some("ana"), "https://a")).unwrap_err(), Held::Owner, "nobody's isn't hers");
+        assert_eq!(pass(Some(""), Some("https://a")).target_in(&now(Some(""), "https://a")).unwrap_err(), Held::Owner, "nobody signed in is not a person");
+        assert_eq!(pass(Some("ana"), None).target_in(&now(Some("ana"), "https://a")).unwrap_err(), Held::Server, "a token from before its server was kept");
+    }
+
+    #[test]
+    fn a_host_without_sign_in_sends_as_before() {
+        assert!(pass(None, None).target_in(&now(None, "https://a")).is_ok());
+        assert!(pass(None, Some("https://a")).target_in(&now(None, "https://a")).is_ok());
+        assert_eq!(pass(None, Some("https://a")).target_in(&now(None, "https://b")).unwrap_err(), Held::Server);
+        assert_eq!(Pass { token: None, ..pass(None, None) }.target_in(&now(None, "https://a")).unwrap_err(), Held::NoToken);
+        assert_eq!(Pass { token: Some("x.eyJleHAiOjF9.x".into()), ..pass(None, None) }.target_in(&now(None, "https://a")).unwrap_err(), Held::Expired);
+    }
 }

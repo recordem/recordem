@@ -53,6 +53,7 @@ impl Channel {
                 continue;
             }
             let audio = &self.buf[a..b];
+            crate::dictation::give_way(true);
             let lang = self.engine.language(audio, langs, self.lang.as_deref())?;
             out.extend(crate::transcribe::turn(self.engine.as_mut(), audio, self.at + a, &lang, vocabulary, self.name, self.speaker.as_deref())?);
             self.lang = Some(lang);
@@ -104,16 +105,17 @@ pub fn transcribe(frames: mpsc::Receiver<Frame>, out: tokio::sync::mpsc::Unbound
     Ok(())
 }
 
-/// The recording's upload token, once the host has given it (at the start, or later with `setUploadToken`).
-pub type Token = std::sync::Arc<std::sync::Mutex<Option<String>>>;
+/// The recording's upload token, once the host has given it (at the start, or later with `setUploadToken`), and whose
+/// the recording is.
+pub type Token = std::sync::Arc<std::sync::Mutex<api::Pass>>;
 
 /// Sends the segments as they come, in batches. The API answers how many it holds, so a batch that failed (offline,
 /// the API restarting) is sent again from there and nothing is duplicated. The first batch goes out empty, right away.
 /// An answer with `stop` ("Stop recording" in the portal) stops the recording. When `segments` closes (the recording
 /// ended), what is left goes in a last batch marked `ended`, tried once. The other side's lines go out named after who
 /// the call app showed speaking (speakers.jsonl in `dir`, participants.rs), with the names when a new one appears.
-/// Nothing is sent while there is no `token`; every line, named, also goes to `lines` (the host's realtime events).
-pub async fn send(api_url: String, token: Token, id: String, mut segments: tokio::sync::mpsc::UnboundedReceiver<Vec<Segment>>, stop: CancellationToken, people: Latest, dir: std::path::PathBuf, lines: impl Fn(&Segment, Option<&str>)) {
+/// Nothing is sent while there is no `token`, or someone else is signed in; every line, named, also goes to `lines` (the host's realtime events).
+pub async fn send(token: Token, id: String, mut segments: tokio::sync::mpsc::UnboundedReceiver<Vec<Segment>>, stop: CancellationToken, people: Latest, dir: std::path::PathBuf, lines: impl Fn(&Segment, Option<&str>)) {
     let mut all: Vec<Segment> = vec![];
     let mut voices = LiveVoices::default();
     let mut named = 0usize; // lines given a name (or found to have none) so far
@@ -150,13 +152,13 @@ pub async fn send(api_url: String, token: Token, id: String, mut segments: tokio
             }
             named = all.len();
         }
-        let Some(token) = token.lock().unwrap().clone() else {
+        let pass = token.lock().unwrap().clone();
+        let Ok(target) = pass.target() else {
             if !open {
                 break;
             }
             continue;
         };
-        let target = api::Target { api_url: api_url.clone(), token };
         let speakers = new_names.then(|| voices.speakers());
         reports.extend(std::mem::take(&mut *crate::participants::REPORTS.lock().unwrap()));
         let batch = LiveBatch { from: held, segments: &all[held..], participants: changed, reader: &reports, speakers: speakers.as_deref(), ended: !open };

@@ -12,12 +12,12 @@ pub fn meeting_title(t: &str) -> Option<String> {
         }
     }
     // Chrome's recording indicators at the end of a tab's title.
-    for ind in [" - Camera and microphone recording", " - Microphone recording", " - Camera recording", " - Audio playing", " - Screen sharing"] {
+    for ind in [" - Camera and microphone recording", " - Microphone recording", " - Camera recording", " - Audio playing", " - Screen sharing", " - Desktop content shared"] {
         if let Some(rest) = t.strip_suffix(ind) {
             t = rest;
         }
     }
-    let t = t.strip_prefix("Meet - ").or_else(|| t.strip_prefix("Meet – ")).unwrap_or(t).trim();
+    let t = ["Meet - ", "Meet – ", "Meet: "].iter().find_map(|p| t.strip_prefix(p)).unwrap_or(t).trim();
     let t = t.strip_suffix(" - Google Meet").unwrap_or(t).trim();
     let code = t.len() == 12 && t.chars().filter(|c| *c == '-').count() == 2;
     let generic = ["", "Meet", "Google Meet", "Zoom", "Zoom Meeting", "Zoom Workplace", "Microsoft Teams"].contains(&t);
@@ -33,6 +33,7 @@ mod tests {
         assert_eq!(t("Meet - Quarterly planning review - Camera and microphone recording - Google Chrome - Rodrigo (Work)").as_deref(), Some("Quarterly planning review"));
         assert_eq!(t("Meet - abc-defg-hij - Camera and microphone recording - Google Chrome"), None);
         assert_eq!(t("Meet - abc-defg-hij"), None);
+        assert_eq!(t("Meet: abc-defg-hij - Desktop content shared - Google Chrome - Bruno"), None);
         assert_eq!(t("Zoom Meeting"), None);
         assert_eq!(t("Weekly sync").as_deref(), Some("Weekly sync"));
     }

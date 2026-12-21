@@ -2,7 +2,7 @@
 // Tokens live in localStorage, shared by the tabs; the access token is refreshed shortly before it expires, by one tab at a
 // time: a refresh token works once.
 const CLIENT_ID = "recordem-web";
-const SCOPE = "openid profile email offline_access meetings:read meetings:write transcripts:read audio:read calendars:read credentials:manage";
+const SCOPE = "openid profile email offline_access meetings:read meetings:write meetings:share transcripts:read audio:read calendars:read credentials:manage";
 const TOKEN_URL = __TOKEN_URL__;
 const KEY = "recordem.tokens";
 
@@ -16,7 +16,15 @@ function load(): Tokens | null {
 }
 function save(t: Tokens | null) {
   try { t ? localStorage.setItem(KEY, JSON.stringify(t)) : localStorage.removeItem(KEY); } catch { /* storage is off */ }
+  tellSite(!!t);
 }
+/** Lets the landing page, on the parent domain, offer "Open app" instead of "Sign in". Says only that: never who, never a token. */
+function tellSite(on: boolean) {
+  if (!__SITE_DOMAIN__) return;
+  const secure = location.protocol === "https:" ? "; Secure" : "";
+  document.cookie = `recordem_signed_in=1; Domain=${__SITE_DOMAIN__}; Path=/; Max-Age=${on ? 30 * 86400 : 0}; SameSite=Lax${secure}`;
+}
+tellSite(!!load());   // on every visit: signed in before this existed, or the cookie is about to expire
 
 export const signedIn = () => !!load();
 
@@ -26,9 +34,19 @@ function account(t: Tokens | null) {
   const { sub, workspace } = JSON.parse(atob(t.access.split(".")[1].replace(/-/g, "+").replace(/_/g, "/")));
   return `${sub} ${workspace}`;
 }
+/** Whose meetings these are: the person's id, as the owner of a recording is written. */
+export const subject = () => account(load())?.split(" ")[0] ?? null;
 /** Who this tab shows. Signed out, or in as someone else, in another tab: nothing of them stays on this one. */
 let shown = account(load());
 addEventListener("storage", (e) => { if (e.key === KEY && account(load()) !== shown) location.reload(); });
+
+/** Campaign labels this visit arrived with: the sign-up page keeps them with a new account. In memory, no cookie. */
+const labels = (() => {
+  const q = new URLSearchParams(location.search), found: [string, string][] = [];
+  for (const k of ["utm_source", "utm_medium", "utm_campaign", "utm_content"]) { const v = q.get(k); if (v) found.push([k, v.slice(0, 100)]); q.delete(k); }
+  if (found.length) history.replaceState(null, "", location.pathname + (q.size ? `?${q}` : "") + location.hash);
+  return found;
+})();
 
 export async function signIn(returnTo = location.pathname + location.search) {
   const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
@@ -38,6 +56,7 @@ export async function signIn(returnTo = location.pathname + location.search) {
   const q = new URLSearchParams({
     response_type: "code", client_id: CLIENT_ID, redirect_uri: redirectUri(), scope: SCOPE, state,
     code_challenge: challenge, code_challenge_method: "S256", resource: __API_AUDIENCE__,
+    ...Object.fromEntries(labels),
   });
   location.assign(`${__AUTH_URL__}/api/auth/oauth2/authorize?${q}`);
 }

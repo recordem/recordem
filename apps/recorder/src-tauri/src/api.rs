@@ -51,6 +51,18 @@ fn url(c: &Config, path: &str) -> String {
     format!("{}/v1{}", c.api_url.trim_end_matches('/'), path)
 }
 
+/// The server understood and said no: asking again gives the same answer.
+#[derive(Debug)]
+pub struct Refused(String);
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for Refused {}
+
 async fn check(r: reqwest::Response) -> anyhow::Result<reqwest::Response> {
     if r.status().is_success() {
         return Ok(r);
@@ -58,6 +70,9 @@ async fn check(r: reqwest::Response) -> anyhow::Result<reqwest::Response> {
     let status = r.status();
     let body: serde_json::Value = r.json().await.unwrap_or_default();
     let msg = body.get("message").or_else(|| body.get("error")).and_then(|e| e.as_str()).unwrap_or("").to_string();
+    if status == reqwest::StatusCode::FORBIDDEN {
+        return Err(Refused(format!("403 {msg}")).into());
+    }
     anyhow::bail!("{} {}", status.as_u16(), msg)
 }
 
@@ -81,6 +96,39 @@ pub async fn context(c: &Config, req: &ContextRequest<'_>) -> anyhow::Result<Vec
 pub async fn create(c: &Config, r: &NewRecording<'_>) -> anyhow::Result<Recording> {
     let res = client().post(url(c, "/recordings")).bearer_auth(crate::oauth::bearer(c).await?).json(r).send().await?;
     Ok(check(res).await?.json().await?)
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Meeting {
+    pub id: String,
+    pub title: Option<String>,
+    pub starts_at: String,
+    pub live: bool,
+}
+
+/// The last meetings, newest first; what the calendar has for later isn't one of them.
+pub async fn recent(c: &Config, limit: u8) -> anyhow::Result<Vec<Meeting>> {
+    #[derive(Deserialize)]
+    struct Page {
+        items: Vec<Meeting>,
+    }
+    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+    let r = client().get(url(c, "/meetings")).query(&[("limit", limit.to_string()), ("to", now)]).bearer_auth(crate::oauth::bearer(c).await?).send().await?;
+    Ok(check(r).await?.json::<Page>().await?.items)
+}
+
+pub async fn meeting(c: &Config, id: &str) -> anyhow::Result<Meeting> {
+    let r = client().get(url(c, &format!("/meetings/{id}"))).bearer_auth(crate::oauth::bearer(c).await?).send().await?;
+    Ok(check(r).await?.json().await?)
+}
+
+/// Whether a recording's notes are written.
+pub async fn notes_ready(c: &Config, recording_id: &str) -> anyhow::Result<bool> {
+    let r = client().get(url(c, &format!("/recordings/{recording_id}/notes"))).bearer_auth(crate::oauth::bearer(c).await?).send().await?;
+    if r.status() == reqwest::StatusCode::NOT_FOUND {
+        return Ok(false);
+    }
+    check(r).await.map(|_| true)
 }
 
 /// Names a meeting.

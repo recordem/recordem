@@ -29,7 +29,8 @@ export type InitConfig = {
   languages?: string;
   /** Extra words for speech recognition, one per line. */
   vocabulary?: string;
-  /** Speech recognition while the call goes on and after it: "whisper" (default), "parakeet", "parakeet:ultra". */
+  /** Speech recognition while the call goes on and after it: a model's id from `listModels` ("whisper", the default;
+   *  "parakeet", "parakeet:ultra"…). It has to be downloaded first (`downloadModel`). */
   asrLive?: string;
   asrFinal?: string;
   /** Transcribe while the call goes on (`realtime-event`); default true. */
@@ -44,6 +45,9 @@ export type InitConfig = {
   shareReaderDumps?: boolean;
   /** The name of the person on this computer, when the call app doesn't show it. */
   selfName?: string;
+  /** Who is signed in to your app, if that can change ("" = nobody). A recording keeps the owner it started with, and
+   * nothing of it is sent while someone else is here. */
+  owner?: string;
   /** Watch for calls (`meeting-detected`); default true. */
   detect?: boolean;
 };
@@ -54,10 +58,26 @@ export type PendingRecording = {
   window: RecordemWindow;
   startedAt: string;
   endedAt?: string;
-  /** Its token is missing or expired: send a fresh one with `setUploadToken`. */
+  /** Whose it is: `owner` of the settings when it started. */
+  owner?: string;
+  /** It can't be sent as things are (its token is missing, expired, or for another server or owner): send a fresh one
+   * with `setUploadToken`. */
   needsToken: boolean;
   /** What the host gave `startRecording`. */
   metadata?: unknown;
+};
+
+/** A speech model to pick (`listModels`): its `id` is what `asrLive` / `asrFinal` take. */
+export type ModelInfo = {
+  id: string;
+  name: string;
+  /** Its languages, then what it is good for. */
+  about: string;
+  /** Bytes on disk, about. */
+  size: number;
+  /** 1 (slowest) to 5 (fastest) on an Apple Silicon Mac. */
+  speed: number;
+  installed: boolean;
 };
 
 export type Ready = { protocol: number; version: string; modelsReady: boolean; pending: PendingRecording[] };
@@ -69,6 +89,8 @@ export type StartRecording = {
   /** Instead of a token, to start before your backend answers: the id the recording will be created with. Its token
    * comes later with `setUploadToken`; until then nothing is sent. */
   recordingId?: string;
+  /** Who you started it for (`owner` of the settings): refused when that is no longer who is signed in. */
+  owner?: string;
   /** Kept with the recording and given back in `pending`. */
   metadata?: unknown;
 };
@@ -100,8 +122,11 @@ export type Events = {
   /** The call let go of the microphone (and isn't recorded), or its recording stopped after it did. */
   "meeting-closed": { window: RecordemWindow };
   "recording-started": { window: RecordemWindow; recordingId: string };
-  /** `warning`: a channel stayed silent (usually a missing permission). `error`: the capture failed. */
-  "recording-ended": { window: RecordemWindow; recordingId: string; warning?: string; error?: string };
+  /** The audio is closed: another recording may start, while this one's last live lines still come. `recording-ended`
+   * follows. */
+  "capture-ended": { window: RecordemWindow; recordingId: string };
+  /** `warning`: a channel stayed silent (usually a missing permission), `silent` which. `error`: the capture failed. */
+  "recording-ended": { window: RecordemWindow; recordingId: string; warning?: string; silent?: "both" | "microphone" | "system-audio"; error?: string };
   /** Transcribing after the call (progress 0–1000), sending, sent, failed (retried at the next start), or waiting
    * for a token. */
   "upload-status": { recordingId: string; status: UploadStatus; progress?: number; error?: string };
@@ -110,7 +135,8 @@ export type Events = {
   "realtime-event": { window: RecordemWindow; recordingId: string; event: "transcript.data" | "participants.update" | "speaker.on"; data: any };
   "permission-status": { permission: Permission; status: PermissionStatus };
   "mute-status": { window: RecordemWindow; muted: boolean };
-  "model-download": { done: number; total: number; ready: boolean; error?: string };
+  /** `downloadModels` (no `model`) or `downloadModel` (that model's id). */
+  "model-download": { model?: string; done: number; total: number; ready: boolean; error?: string };
   error: { type: string; message: string };
   log: { level: string; message: string };
   /** The engine stopped: `shutdown()`, or it exited (then it is started again with the same `init`). */

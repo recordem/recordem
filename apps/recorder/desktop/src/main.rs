@@ -25,8 +25,37 @@ struct Token {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct Claim {
+    recording_ids: Vec<String>,
+    owner: String,
+    /// Left out: they keep what they had. Null is a value like any other, and clears it.
+    #[serde(default, deserialize_with = "given")]
+    metadata: Option<Value>,
+}
+
+fn given<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Option<Value>, D::Error> {
+    Value::deserialize(d).map(Some)
+}
+
+#[derive(Deserialize)]
 struct Muted {
     muted: bool,
+}
+
+#[derive(Deserialize)]
+struct Model {
+    model: String,
+}
+
+#[derive(Deserialize)]
+struct DictationModel {
+    model: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct DictationId {
+    id: u64,
 }
 
 #[derive(Deserialize)]
@@ -62,6 +91,11 @@ async fn handle(engine: &Engine, cmd: &str, p: Value) -> anyhow::Result<Value> {
             engine.set_upload_token(&t.recording_id, &t.upload_token)?;
             Value::Null
         }
+        "claimRecordings" => {
+            let c: Claim = params(p)?;
+            engine.claim_recordings(&c.recording_ids, &c.owner, c.metadata.as_ref())?;
+            Value::Null
+        }
         "prepareDesktopAudioRecording" => json!({ "windowId": engine.prepare_desktop_audio_recording() }),
         "permissions" => serde_json::to_value(engine.permissions())?,
         "requestPermission" => {
@@ -79,6 +113,23 @@ async fn handle(engine: &Engine, cmd: &str, p: Value) -> anyhow::Result<Value> {
         "listDevices" => serde_json::to_value(engine.list_devices())?,
         "downloadModels" => {
             engine.download_models();
+            Value::Null
+        }
+        "listModels" => serde_json::to_value(engine.list_models())?,
+        "downloadModel" => engine.download_model(&params::<Model>(p)?.model).map(|_| Value::Null)?,
+        "cancelModelDownload" => {
+            engine.cancel_model_download(&params::<Model>(p)?.model);
+            Value::Null
+        }
+        "deleteModel" => engine.delete_model(&params::<Model>(p)?.model).map(|_| Value::Null)?,
+        "prepareDictation" => engine.prepare_dictation(params::<DictationModel>(p)?.model).map(|_| Value::Null)?,
+        "startDictation" => engine.start_dictation(&params::<recordem_desktop::StartDictation>(p)?).map(|_| Value::Null)?,
+        "stopDictation" => {
+            engine.stop_dictation(params::<DictationId>(p)?.id);
+            Value::Null
+        }
+        "cancelDictation" => {
+            engine.cancel_dictation(params::<DictationId>(p)?.id);
             Value::Null
         }
         "pending" => serde_json::to_value(engine.pending())?,
@@ -182,4 +233,17 @@ fn run_loop(rt: tokio::runtime::Runtime) {
 #[cfg(not(target_os = "macos"))]
 fn run_loop(rt: tokio::runtime::Runtime) {
     rt.block_on(std::future::pending::<()>());
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_claim_tells_no_metadata_from_null() {
+        let claim = |m: &str| serde_json::from_str::<Claim>(&format!(r#"{{"recordingIds":["r"],"owner":"ana"{m}}}"#)).unwrap().metadata;
+        assert_eq!(claim(""), None, "kept");
+        assert_eq!(claim(r#","metadata":null"#), Some(Value::Null), "cleared");
+        assert_eq!(claim(r#","metadata":{"a":1}"#), Some(serde_json::json!({ "a": 1 })));
+    }
 }

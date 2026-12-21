@@ -4,11 +4,13 @@
 // caller may write that recording; here only the shared secret is checked, and the token is minted with the same keys
 // as every access token, so the api verifies it like any other. And machine credentials: what an API key is, and
 // managing keys and client_credentials clients for a workspace's admins (machine.ts).
+// And who signed up from where, for the worker (signups.ts).
 import { CLAIMS, UPLOAD_SCOPE } from "@recordem/contract";
 import { Hono } from "hono";
 import { timingSafeEqual } from "node:crypto";
 import { API_URL, AUTH_URL, ISSUER, auth } from "./auth";
 import { createClient, createKey, deleteClient, isAdmin, listClients, listKeys, machineScopes, revokeKey, verifyKey } from "./machine";
+import { signupsSince } from "./signups";
 
 const SECRET = process.env.INTERNAL_SECRET ?? "";
 const UPLOAD_TTL_S = 6 * 3600;
@@ -36,6 +38,13 @@ internal.post("/internal/upload-token", async (c) => {
     },
   });
   return c.json({ token, expires_at: new Date(exp * 1000).toISOString() });
+});
+
+/** For the server's own measurement (apps/worker/src/measure.ts). */
+internal.get("/internal/signups", async (c) => {
+  const since = new Date(c.req.query("since") ?? "");
+  if (Number.isNaN(since.getTime())) return c.json({ error: "bad_request", message: "since is a date" }, 400);
+  return c.json({ items: await signupsSince(since) });
 });
 
 // Machine credentials (machine.ts). The api has already checked the caller holds credentials:manage; here, that they

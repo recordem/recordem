@@ -1,34 +1,38 @@
-// Settings: keys for the workspace's own apps, e.g. a backend that records calls on its users' behalf (the Desktop SDK).
+// Settings: the language and look of the portal, signing out, and keys for the workspace's own apps, e.g. a backend that records calls on its users' behalf (the Desktop SDK).
 // A key (API key) is a long-lived Bearer token, made in a dialog and shown once. Machine clients (client_credentials)
 // stay in the API for policies that forbid long-lived keys, but not here. Only the workspace's owners and admins see
-// this page work.
+// the keys.
+import { LOCALE_NAMES, LOCALES, type Key } from "@recordem/i18n";
 import { RecordemError, type components } from "@recordem/sdk";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { api } from "./api";
-import { signIn } from "./auth";
-import { link, list } from "./router";
+import { signIn, signOut } from "./auth";
+import { Frame, Loading } from "./Frame";
+import { setLanguage, useLanguage, useT, type Choice } from "./i18n";
+import { setTheme, theme, type Theme } from "./theme";
 
 type ApiKey = components["schemas"]["ApiKey"];
 type Scope = ApiKey["scopes"][number];
 type Make = (name: string, scopes: Scope[]) => Promise<[string, string][]>;
 
-const SCOPES: { scope: Scope; label: string; hint: string; on: boolean }[] = [
-  { scope: "meetings:write", label: "Record calls", hint: "Start recordings, also from your desktop app", on: true },
-  { scope: "meetings:read", label: "See meetings", hint: "Titles, times, people and recordings", on: true },
-  { scope: "transcripts:read", label: "Read transcripts and notes", hint: "What was said, and the summary", on: true },
-  { scope: "webhooks:manage", label: "Get notified", hint: "Your server hears when a meeting is ready", on: true },
-  { scope: "audio:read", label: "Download audio", hint: "The recording's sound files", on: false },
-  { scope: "calendars:read", label: "See calendars", hint: "Upcoming events from connected calendars", on: false },
-  { scope: "claims:write", label: "Link meetings to its records", hint: "E.g. attach a meeting to a candidate", on: false },
+const SCOPES: { scope: Scope; label: Key; hint: Key; on: boolean }[] = [
+  { scope: "meetings:write", label: "scope_record", hint: "scope_record_sub", on: true },
+  { scope: "meetings:read", label: "scope_meetings", hint: "scope_meetings_sub", on: true },
+  { scope: "transcripts:read", label: "scope_transcripts", hint: "scope_transcripts_sub", on: true },
+  { scope: "webhooks:manage", label: "scope_notify", hint: "scope_notify_sub", on: true },
+  { scope: "audio:read", label: "scope_audio", hint: "scope_audio_sub", on: false },
+  { scope: "calendars:read", label: "scope_calendars", hint: "scope_calendars_sub", on: false },
+  { scope: "claims:write", label: "scope_claims", hint: "scope_claims_sub", on: false },
 ];
-const label = (s: Scope) => SCOPES.find((x) => x.scope === s)?.label ?? s;
 
-const date = (iso: string) => {
-  const d = new Date(iso);
-  return d.toLocaleDateString([], { day: "numeric", month: "short", ...(d.getFullYear() !== new Date().getFullYear() && { year: "numeric" }) });
-};
+const Row = ({ label, sub, children }: { label: string; sub?: string; children: ReactNode }) => (
+  <div className="setting"><div className="lab">{label}{sub && <span>{sub}</span>}</div>{children}</div>
+);
 
 export function Settings() {
+  const { t, tn, date } = useT();
+  const language = useLanguage();
+  const [look, setLook] = useState<Theme>(theme);
   const [keys, setKeys] = useState<ApiKey[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [needsScope, setNeedsScope] = useState(false);
@@ -46,85 +50,94 @@ export function Settings() {
 
   const makeKey: Make = async (name, scopes) => {
     const k = await api.apiKeys.create({ name, scopes });
-    await load(); return [["Key", k.key]];
+    await load(); return [[t("key"), k.key]];
   };
   const active = keys?.filter((k) => !k.revoked_at) ?? [];
   const revoked = keys?.filter((k) => k.revoked_at) ?? [];
 
   return (
-    <div className="shell">
-      <header className="top">
-        <a className="brand" {...link("/")}><span className="dot" /> Recordem</a>
-        <a className="muted small" {...link(list())}>← All meetings</a>
-      </header>
+    <Frame>
       <main className="settings">
-        <h1>Settings</h1>
-        {error && (needsScope
-          ? <p className="muted">To manage keys, sign in again. <button className="ghost small" onClick={() => signIn("/settings")}>Sign in</button></p>
-          : <p className="error">{error}</p>)}
-        {!keys && !error && <p className="muted">Loading…</p>}
-        {keys && (
-          <section>
-            <div className="section-head">
-              <div>
-                <h2>Keys</h2>
-                <p className="muted small">Let your own apps, like a backend, record calls and read meetings in this workspace.</p>
-              </div>
-              {active.length > 0 && <button className="small" onClick={() => setMaking(true)}>New key</button>}
+        <h1>{t("nav_settings")}</h1>
+        <div className="group">
+          <Row label={t("language")} sub={t("set_language_sub")}>
+            <select className="select" aria-label={t("language")} value={language} onChange={(e) => setLanguage(e.target.value as Choice)}>
+              <option value="system">{t("language_system")}</option>
+              {LOCALES.map((l) => <option key={l} value={l} lang={l}>{LOCALE_NAMES[l]}</option>)}
+            </select>
+          </Row>
+          <Row label={t("set_theme")}>
+            <select className="select" aria-label={t("set_theme")} value={look} onChange={(e) => { const x = e.target.value as Theme; setTheme(x); setLook(x); }}>
+              {(["system", "light", "dark"] as const).map((x) => <option key={x} value={x}>{t(`theme_${x}`)}</option>)}
+            </select>
+          </Row>
+          <Row label={t("set_account")}><button className="btn" onClick={signOut}>{t("sign_out")}</button></Row>
+        </div>
+        <section>
+          <div className="section-head">
+            <div>
+              <h2>{t("keys")}</h2>
+              <p className="t2">{t("keys_sub")}</p>
             </div>
-            {active.length > 0 ? (
-              <ul className="creds">
-                {active.map((k) => (
-                  <Item key={k.id} name={k.name} id={`${k.prefix}…`} scopes={k.scopes}
-                    when={k.last_used_at ? `Last used ${date(k.last_used_at)}` : `Created ${date(k.created_at)}, not used yet`}
-                    action={["Revoke", async () => {
-                      if (!confirm(`Revoke "${k.name}"? The app using it stops working within a minute.`)) return;
-                      await api.apiKeys.revoke(k.id); await load();
-                    }]} />
-                ))}
-              </ul>
-            ) : (
-              <div className="empty">
-                <p><b>No keys yet</b></p>
-                <p className="muted small">Create one for each app, so you can turn one off without touching the others.</p>
-                <button className="small" onClick={() => setMaking(true)}>Create a key</button>
-              </div>
-            )}
-            {revoked.length > 0 && <>
-              <button className="link" onClick={() => setShowRevoked((x) => !x)}>
-                {showRevoked ? "Hide" : "Show"} {revoked.length} revoked {revoked.length === 1 ? "key" : "keys"}
-              </button>
-              {showRevoked && <ul className="creds off">
-                {revoked.map((k) => <Item key={k.id} name={k.name} id={`${k.prefix}…`} scopes={k.scopes} when={`Revoked ${date(k.revoked_at!)}`} />)}
-              </ul>}
-            </>}
-          </section>
-        )}
-        {making && <MakeDialog noun="key" make={makeKey} onClose={() => setMaking(false)} />}
+            {active.length > 0 && <button className="btn" onClick={() => setMaking(true)}>{t("key_new")}</button>}
+          </div>
+          {error && (needsScope
+            ? <p className="notice"><span className="body">{t("keys_scope")}</span><button className="btn btn-sm" onClick={() => signIn("/settings")}>{t("sign_in")}</button></p>
+            : <p className="notice error">{error}</p>)}
+          {!keys && !error && <Loading />}
+          {keys && (active.length > 0 ? (
+            <ul className="list creds">
+              {active.map((k) => (
+                <Item key={k.id} name={k.name} id={`${k.prefix}…`} scopes={k.scopes}
+                  when={k.last_used_at ? t("key_used", { date: date(k.last_used_at) }) : t("key_unused", { date: date(k.created_at) })}
+                  action={[t("key_revoke"), async () => {
+                    if (!confirm(t("key_revoke_ask", { name: k.name }))) return;
+                    await api.apiKeys.revoke(k.id); await load();
+                  }]} />
+              ))}
+            </ul>
+          ) : (
+            <div className="empty">
+              <b>{t("keys_none")}</b>
+              <p>{t("keys_none_sub")}</p>
+              <button className="btn" onClick={() => setMaking(true)}>{t("key_make")}</button>
+            </div>
+          ))}
+          {revoked.length > 0 && <>
+            <button className="link sm" onClick={() => setShowRevoked((x) => !x)}>{showRevoked ? t("revoked_hide") : tn("revoked_show", revoked.length)}</button>
+            {showRevoked && <ul className="list creds off">
+              {revoked.map((k) => <Item key={k.id} name={k.name} id={`${k.prefix}…`} scopes={k.scopes} when={t("key_revoked", { date: date(k.revoked_at!) })} />)}
+            </ul>}
+          </>}
+        </section>
+        {making && <MakeDialog make={makeKey} onClose={() => setMaking(false)} />}
       </main>
-    </div>
+    </Frame>
   );
 }
 
 function Item({ name, id, scopes, when, action }: {
   name: string; id: string; scopes: Scope[]; when: string; action?: [string, () => Promise<void>];
 }) {
+  const { t } = useT();
+  const label = (s: Scope) => { const x = SCOPES.find((x) => x.scope === s); return x ? t(x.label) : s; };
   return (
     <li>
       <div className="cred-main">
         <div><b>{name}</b> <code>{id}</code></div>
-        <div className="perms">{scopes.map((s) => <span key={s}>{label(s)}</span>)}</div>
+        <div className="perms">{scopes.map((s) => <span key={s} className="badge">{label(s)}</span>)}</div>
       </div>
       <div className="cred-side">
-        <span className="muted small">{when}</span>
-        {action && <button className="ghost small" onClick={action[1]}>{action[0]}</button>}
+        <span className="t2 sm">{when}</span>
+        {action && <button className="btn btn-sm" onClick={action[1]}>{action[0]}</button>}
       </div>
     </li>
   );
 }
 
 /** Name it and pick what it can do; then what was made, shown once, to copy. */
-function MakeDialog({ noun, make, onClose }: { noun: string; make: Make; onClose: () => void }) {
+function MakeDialog({ make, onClose }: { make: Make; onClose: () => void }) {
+  const { t } = useT();
   const box = useRef<HTMLDialogElement>(null);
   useEffect(() => { box.current?.showModal(); }, []);
   const [name, setName] = useState("");
@@ -139,39 +152,38 @@ function MakeDialog({ noun, make, onClose }: { noun: string; make: Make; onClose
   };
   const copy = async (k: string, v: string) => {
     try { await navigator.clipboard.writeText(v); setCopied(k); setError(null); }
-    catch { setCopied(null); setError("Your browser didn't copy it. Select it and copy it yourself."); }
+    catch { setCopied(null); setError(t("copy_failed")); }
   };
   return (
-    <dialog ref={box} className="details make" onClose={onClose}>
+    <dialog ref={box} className="dialog" aria-label={t("key_new")} onClose={onClose}>
       {made ? (
         <>
-          <h3>Your new {noun}</h3>
-          <p className="muted">Copy it now and keep it somewhere safe. It won't be shown again.</p>
-          <div className="secret">
-            {made.map(([k, v]) => <div key={k}><span className="muted small">{k}</span><code>{v}</code>
-              <button className="ghost small" onClick={() => copy(k, v)}>{copied === k ? "Copied" : "Copy"}</button></div>)}
-          </div>
-          {error && <p className="error small">{error}</p>}
-          <div className="actions"><button onClick={() => box.current?.close()}>Done</button></div>
+          <h2>{t("key_made")}</h2>
+          <p className="t2">{t("key_made_sub")}</p>
+          {made.map(([k, v]) => <div key={k} className="secret copy"><code>{v}</code>
+            <button className="btn btn-primary" onClick={() => copy(k, v)}>{copied === k ? t("copied") : t("copy")}</button></div>)}
+          {error && <p className="notice error">{error}</p>}
+          <div className="dialog-acts"><button className="btn" onClick={() => box.current?.close()}>{t("done")}</button></div>
         </>
       ) : (
         <form onSubmit={(e) => { e.preventDefault(); void submit(); }}>
-          <h3>New {noun}</h3>
-          <label className="field">Name
-            <input placeholder="The app that will use it, e.g. Hiring app" value={name} onChange={(e) => setName(e.target.value)} maxLength={100} required autoFocus />
-          </label>
+          <h2>{t("key_new")}</h2>
+          <div className="field">
+            <label htmlFor="key-name">{t("name")}</label>
+            <input id="key-name" className="input" placeholder={t("key_name_hint")} value={name} onChange={(e) => setName(e.target.value)} maxLength={100} required autoFocus />
+          </div>
           <fieldset>
-            <legend>What it can do</legend>
+            <legend>{t("key_can")}</legend>
             {SCOPES.map((s) => (
-              <label key={s.scope} className="perm"><input type="checkbox" checked={scopes.includes(s.scope)}
+              <label key={s.scope}><input type="checkbox" checked={scopes.includes(s.scope)}
                 onChange={(e) => setScopes((x) => (e.target.checked ? [...x, s.scope] : x.filter((y) => y !== s.scope)))} />
-                <span>{s.label}<span className="muted small">{s.hint}</span></span></label>
+                <span>{t(s.label)}<span className="t2 sm">{t(s.hint)}</span></span></label>
             ))}
           </fieldset>
-          {error && <p className="error small">{error}</p>}
-          <div className="actions">
-            <button type="button" className="ghost" onClick={() => box.current?.close()}>Cancel</button>
-            <button disabled={busy || !name.trim() || !scopes.length}>Create {noun}</button>
+          {error && <p className="notice error">{error}</p>}
+          <div className="dialog-acts">
+            <button type="button" className="btn" onClick={() => box.current?.close()}>{t("cancel")}</button>
+            <button className="btn btn-primary" disabled={busy || !name.trim() || !scopes.length}>{t("key_create")}</button>
           </div>
         </form>
       )}

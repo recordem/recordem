@@ -15,7 +15,7 @@ import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import {
   PROTOCOL, type EventType, type Events, type InitConfig, type Permission, type PermissionItem, type PendingRecording, type Ready,
-  type StartRecording,
+  type ModelInfo, type StartRecording,
 } from "./protocol";
 
 export * from "./protocol";
@@ -197,6 +197,15 @@ export class DesktopSdk {
     await this.#call("setUploadToken", params);
   }
 
+  /**
+   * Gives recordings without an owner (made before you set `owner`) to the one signed in now. They then wait for a token
+   * of theirs (`setUploadToken`). `metadata`, when given, takes the place of what they had
+   * (null clears it).
+   */
+  async claimRecordings(params: { recordingIds: string[]; owner: string; metadata?: unknown }): Promise<void> {
+    await this.#call("claimRecordings", params);
+  }
+
   /** A window to record with no call (in person); returns its id. */
   async prepareDesktopAudioRecording(): Promise<string> {
     const r = await this.#call<{ windowId: string }>("prepareDesktopAudioRecording");
@@ -229,6 +238,26 @@ export class DesktopSdk {
   /** Downloads the speech models (~575 MB, once); progress comes as `model-download` events. */
   async downloadModels(): Promise<void> {
     await this.#call("downloadModels");
+  }
+
+  /** The speech models to pick from, and which are downloaded. */
+  async listModels(): Promise<ModelInfo[]> {
+    return this.#call<ModelInfo[]>("listModels");
+  }
+
+  /** Downloads one model; progress comes as `model-download` events with its id. */
+  async downloadModel(model: string): Promise<void> {
+    await this.#call("downloadModel", { model });
+  }
+
+  /** Stops a `downloadModel`: it ends with a `model-download` event whose error is "cancelled". */
+  async cancelModelDownload(model: string): Promise<void> {
+    await this.#call("cancelModelDownload", { model });
+  }
+
+  /** Deletes a downloaded model; one `asrLive` or `asrFinal` picks can't be. */
+  async deleteModel(model: string): Promise<void> {
+    await this.#call("deleteModel", { model });
   }
 
   async pending(): Promise<PendingRecording[]> {
