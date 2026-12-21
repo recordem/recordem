@@ -197,6 +197,17 @@ fn spoken(segments: &[api::Segment]) -> String {
     n.into_iter().map(|(l, _)| l).collect::<Vec<_>>().join(",")
 }
 
+/// Apps that took a microphone since `before`, and apps that let theirs go.
+fn mic_changes(before: &[anlg_detect::InstalledApp], now: &[anlg_detect::InstalledApp]) -> (Vec<anlg_detect::InstalledApp>, Vec<anlg_detect::InstalledApp>) {
+    let had = |list: &[anlg_detect::InstalledApp], a: &anlg_detect::InstalledApp| list.iter().any(|b| b.id == a.id);
+    (now.iter().filter(|a| !had(before, a)).cloned().collect(), before.iter().filter(|a| !had(now, a)).cloned().collect())
+}
+
+/// Local time for a log line.
+fn stamp() -> String {
+    chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string()
+}
+
 fn meeting_app(id: &str) -> Option<Option<&'static str>> {
     MEETING_APPS.iter().find(|(a, _)| *a == id).map(|(_, kind)| *kind)
 }
@@ -287,11 +298,38 @@ impl Engine {
         }
     }
 
-    /// The detector lives as long as the engine; it runs its own Core Audio listener thread.
+    /// Every second, which apps hold a microphone, whichever it is. anlg_detect's Detector only looks while the *default*
+    /// input runs, so a call on AirPods or a webcam that isn't the default was never seen (2026-12-21). Lives as long as
+    /// the engine.
     fn detect(&self) {
-        let detector: &'static mut anlg_detect::Detector = Box::leak(Box::default());
         let e = self.clone();
-        detector.start(anlg_detect::new_callback(move |ev| e.on_detect(ev)));
+        std::thread::Builder::new()
+            .name("mic-watch".into())
+            .spawn(move || {
+                let mut before: Vec<anlg_detect::InstalledApp> = Vec::new();
+                // This engine records too: it is on the list while it does, by its path (or its app's bundle id).
+                let me = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+                loop {
+                    match anlg_detect::list_mic_using_apps() {
+                        Ok(mut now) => {
+                            now.retain(|a| a.id != me && !a.id.starts_with("dev.recordem."));
+                            let (started, stopped) = mic_changes(&before, &now);
+                            if !stopped.is_empty() {
+                                eprintln!("{} mic: let go by {:?}", stamp(), stopped.iter().map(|a| &a.id).collect::<Vec<_>>());
+                                e.on_detect(anlg_detect::DetectEvent::MicStopped(stopped));
+                            }
+                            if !started.is_empty() {
+                                eprintln!("{} mic: taken by {:?}", stamp(), started.iter().map(|a| &a.id).collect::<Vec<_>>());
+                                e.on_detect(anlg_detect::DetectEvent::MicStarted(started));
+                            }
+                            before = now;
+                        }
+                        Err(err) => eprintln!("{} mic: apps not listed: {err}", stamp()),
+                    }
+                    std::thread::sleep(Duration::from_secs(1));
+                }
+            })
+            .expect("mic-watch thread");
     }
 
     fn on_detect(&self, ev: anlg_detect::DetectEvent) {
@@ -1035,6 +1073,14 @@ mod tests {
 
     fn meta(id: &str) -> Meta {
         Meta { id: id.into(), meeting_id: None, title: None, call: Call::default(), started_at: now(), ended_at: None, language: "en".into(), window_id: None, upload_token: None, token_server: None, owner: None, metadata: serde_json::Value::Null }
+    }
+
+    #[test]
+    fn mic_changes_are_by_app() {
+        let app = |id: &str| anlg_detect::InstalledApp { id: id.into(), name: id.into() };
+        let ids = |l: Vec<anlg_detect::InstalledApp>| l.into_iter().map(|a| a.id).collect::<Vec<_>>();
+        let (started, stopped) = mic_changes(&[app("com.apple.Music"), app("com.google.Chrome")], &[app("com.google.Chrome"), app("us.zoom.xos")]);
+        assert_eq!((ids(started), ids(stopped)), (vec!["us.zoom.xos".to_string()], vec!["com.apple.Music".to_string()]));
     }
 
     #[test]

@@ -46,9 +46,20 @@ async function show(name) {
 
 // Once the page has loaded: until then, Chrome holds back what it tells the recorder about changes.
 addEventListener("load", () => setTimeout(async () => {
-const { silent, lines } = await (await fetch("/scenario")).json();
+const { silent, lines, mic: micName } = await (await fetch("/scenario")).json();
 await show(silent);
-const mic = await navigator.mediaDevices.getUserMedia({ audio: true });   // what makes it a call to the recorder
+// A scenario may join on a microphone that isn't the Mac's default (AirPods, a webcam). Chrome names the devices only
+// once it has used one: that happens before the recorder starts (/ready, then /go), so it doesn't count as the call.
+let audio = true;
+if (micName) {
+  for (const t of (await navigator.mediaDevices.getUserMedia({ audio: true })).getTracks()) t.stop();
+  const d = (await navigator.mediaDevices.enumerateDevices()).find((d) => d.kind === "audioinput" && d.label.includes(micName));
+  if (!d) throw new Error(`no microphone "${micName}"`);
+  audio = { deviceId: { exact: d.deviceId } };
+  await fetch("/ready", { method: "POST" });
+  await (await fetch("/go")).text();
+}
+const mic = await navigator.mediaDevices.getUserMedia({ audio });   // what makes it a call to the recorder
 await fetch("/joined", { method: "POST" });
 for (const [i, l] of lines.entries()) {
   await show(l.snapshot);

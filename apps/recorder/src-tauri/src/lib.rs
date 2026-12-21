@@ -1779,8 +1779,30 @@ fn start_engine(app: &AppHandle) -> Result<(), String> {
 
 // --- app ----------------------------------------------------------------------------------------------------------
 
+/// Opened from Finder or at login, nobody reads stderr: the app's lines and the engine's (it inherits stderr) go to
+/// ~/Library/Logs/Recordem/recorder.log instead, so a call that wasn't noticed leaves a trace. Over 10 MB, the old log
+/// becomes recorder.old.log. From a terminal, stderr stays where it is.
+#[cfg(target_os = "macos")]
+fn log_to_file() {
+    use std::os::fd::AsRawFd;
+    if unsafe { libc::isatty(2) } == 1 {
+        return;
+    }
+    let Some(dir) = dirs::home_dir().map(|h| h.join("Library/Logs/Recordem")) else { return };
+    let _ = std::fs::create_dir_all(&dir);
+    let path = dir.join("recorder.log");
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() > 10 << 20) {
+        let _ = std::fs::rename(&path, dir.join("recorder.old.log"));
+    }
+    let Ok(file) = std::fs::OpenOptions::new().create(true).append(true).open(&path) else { return };
+    unsafe { libc::dup2(file.as_raw_fd(), 2) };
+    eprintln!("{} recorder {} started", chrono::Local::now().format("%Y-%m-%d %H:%M:%S"), env!("CARGO_PKG_VERSION"));
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(target_os = "macos")]
+    log_to_file();
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_updater::Builder::new().build())

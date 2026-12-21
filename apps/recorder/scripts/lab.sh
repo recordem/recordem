@@ -5,7 +5,10 @@
 set -euo pipefail
 cd "$(dirname "$0")/../lab"
 csrutil status | grep -q disabled || { echo "not a throwaway Mac: System Integrity Protection is on" >&2; exit 1; }
-[ -d /Library/Audio/Plug-Ins/HAL/BlackHole2ch.driver ] || { brew install --quiet --cask blackhole-2ch; sudo killall coreaudiod; sleep 3; }
+# Two microphones: BlackHole 2ch the default, 16ch for scenarios whose call is on another one (AirPods, a webcam).
+for ch in 2ch 16ch; do [ -d /Library/Audio/Plug-Ins/HAL/BlackHole$ch.driver ] || { brew install --quiet --cask blackhole-$ch; sudo killall coreaudiod; sleep 3; }; done
+command -v SwitchAudioSource >/dev/null || brew install --quiet switchaudio-osx
+SwitchAudioSource -t input -s "BlackHole 2ch" >/dev/null
 osascript -e 'quit app "Recordem Dev"' 2>/dev/null || true
 
 # What a person answers when macOS asks: for what runs this script over SSH, and for Chrome.

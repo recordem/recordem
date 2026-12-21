@@ -24,6 +24,9 @@ scenario.lines.forEach((l, i) => sh("say", "-v", l.voice, "-r", "165", "-o", `${
 sh("openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", `${TMP}/key.pem`, "-out", `${TMP}/cert.pem`, "-days", "2", "-subj", "/CN=meet.google.com");
 
 const got = { events: [], live: [], transcript: null, tracks: [], said: {} };
+// With scenario.mic, Chrome opens first and learns the microphones' names; the recorder starts after that (call.html).
+let pageReady, letGo;
+const ready = new Promise((r) => (pageReady = r)), go = new Promise((r) => (letGo = r));
 const t0 = Date.now();
 const log = (...a) => console.log(((Date.now() - t0) / 1000).toFixed(1).padStart(6), ...a);
 const body = async (req) => { const b = []; for await (const c of req) b.push(c); return Buffer.concat(b); };
@@ -34,6 +37,8 @@ https.createServer({ key: readFileSync(`${TMP}/key.pem`), cert: readFileSync(`${
   if (what === "snapshot") return send("application/json", readFileSync(join(SNAPSHOTS, scenario.app, `${name}.json`)));
   if (what === "voice") return send("audio/wav", readFileSync(`${TMP}/${Number(name)}.wav`));
   if (what === "scenario") return send("application/json", JSON.stringify(scenario));
+  if (what === "ready") { log("page: knows the microphones"); pageReady(); return res.end(); }
+  if (what === "go") return go.then(() => res.end("go"));
   if (what === "joined" || what === "left") { got.said[what] = Date.now(); log(`page: ${what} the call`); return res.end(); }
   send("text/html", readFileSync(join(HERE, "call.html")));
 }).listen(8443, "127.0.0.1");
@@ -48,6 +53,15 @@ http.createServer(async (req, res) => {
   json({});
 }).listen(8444, "127.0.0.1");
 
+const openChrome = () => spawn("open", ["-na", "Google Chrome", "--args", `--user-data-dir=${TMP}/chrome`, "--no-first-run", "--no-default-browser-check", "--ignore-certificate-errors",
+  "--host-resolver-rules=MAP meet.google.com:443 127.0.0.1:8443", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required",
+  "--force-renderer-accessibility", "--window-size=1500,950", "https://meet.google.com/abc-defg-hij"]);
+if (scenario.mic) {
+  const def = sh("system_profiler", "SPAudioDataType").split(/\n\s*\n/).find((b) => b.includes("Default Input Device: Yes")) ?? "";
+  if (def.includes(scenario.mic)) throw new Error(`"${scenario.mic}" is the default microphone: the scenario needs another`);
+  openChrome();
+  await ready;
+}
 const engine = spawn(ENGINE, { stdio: ["pipe", "pipe", openSync(`${TMP}/engine.log`, "w")] });
 let id = 0; const waiting = new Map(), hopes = [];
 const ask = (cmd, params = {}) => new Promise((ok, no) => { waiting.set(++id, [ok, no]); engine.stdin.write(`${JSON.stringify({ id, cmd, params })}\n`); });
@@ -72,9 +86,7 @@ try {
   if (!ready.modelsReady) { log("downloading the models (once)"); await ask("downloadModels"); await event("model-download", (p) => p.ready || p.error, 1200); }
   for (const p of await ask("permissions")) log("permission", p.permission, p.status);
 
-  spawn("open", ["-na", "Google Chrome", "--args", `--user-data-dir=${TMP}/chrome`, "--no-first-run", "--no-default-browser-check", "--ignore-certificate-errors",
-    "--host-resolver-rules=MAP meet.google.com:443 127.0.0.1:8443", "--use-fake-ui-for-media-stream", "--autoplay-policy=no-user-gesture-required",
-    "--force-renderer-accessibility", "--window-size=1500,950", "https://meet.google.com/abc-defg-hij"]);
+  if (scenario.mic) { await new Promise((r) => setTimeout(r, 3000)); letGo(); } else openChrome();   // a first look at the mic: nothing on it
 
   const { window } = await event("meeting-detected");
   check("notices the call, and that it is a Meet", window.platform === "google_meet" && window.url === "https://meet.google.com/abc-defg-hij", window);
