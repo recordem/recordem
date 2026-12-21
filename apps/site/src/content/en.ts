@@ -151,7 +151,7 @@ export const content: Content = {
       jsonLd: "Dictation for macOS: hold a shortcut, talk, and the text is written where the cursor is, by a speech model that runs on the Mac. Part of Recordem, the open-source meeting recorder.",
     },
     headline: ["Hold a key and talk.", "The text goes where you type."],
-    lede: "Dictate an email, a Slack message or a prompt for your agent, in any app on your Mac. Let go of the key and the text is there, written on your Mac and not on a server.",
+    lede: "Dictate an email, a Slack message or a prompt for your agent, in any app on your Mac. Let go of the key and the text is there, written on your Mac.",
     fine: "Free. In the same app that takes your meeting notes. Apple Silicon, macOS 14.4 or later.",
     seeHow: "See how it works",
     hero: {
@@ -177,9 +177,9 @@ export const content: Content = {
       words: ["Siobhan", "Kubernetes", "pgvector"],
     },
     mac: {
-      title: "Your voice stays on your Mac.",
-      text: "The speech model runs on your Mac, so nothing you dictate is sent anywhere. The last 50 dictations are kept there, in case you need one again. It never listens in a password field.",
-      screen: "The last dictations, kept only on this Mac",
+      title: "Every dictation, there to find again.",
+      text: "Your Mac turns your voice into text. Each dictation is then kept in your Recordem account with its audio, so you can search it, play it back and let your agents read it. Turn that off in Settings, or run Recordem on your own server. It never listens in a password field.",
+      screen: "Dictations in Recordem on the web, with their audio",
       recent: [
         { text: "Could you tell the pilot customers on Tuesday afternoon?", when: "2 min" },
         { text: "Write a test for the export with a 2 GB file.", when: "10:42" },

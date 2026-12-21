@@ -62,10 +62,14 @@ function RecentScreen() {
   const { mac } = c.dictate;
   return (
     <Screen label={mac.screen} className="window">
-      <Titlebar>{t("dc_recent")}</Titlebar>
+      <Titlebar>app.recordem.dev</Titlebar>
       <div className="recent">
+        <p className="shot-title">{t("dt_title")}</p>
         {mac.recent.map((r) => (
-          <div key={r.text} className="row"><span className="main"><span className="said-text">{r.text}</span></span><span className="t2 sm">{r.when}</span><Icon name="copy" /></div>
+          <div key={r.text} className="row">
+            <span className="main"><span className="said-text">{r.text}</span><span className="t2 sm">{r.when}</span></span>
+            <span className="btn btn-sm"><Icon name="play" />{t("play")}</span>
+          </div>
         ))}
       </div>
     </Screen>

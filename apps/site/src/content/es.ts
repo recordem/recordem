@@ -152,7 +152,7 @@ export const content: Content = {
       jsonLd: "Dictado para macOS: mantén presionado un atajo, habla y el texto se escribe donde está el cursor, con un modelo de voz que corre en el Mac. Parte de Recordem, el grabador de reuniones de código abierto.",
     },
     headline: ["Mantén una tecla y habla.", "El texto aparece donde escribes."],
-    lede: "Dicta un correo, un mensaje de Slack o un pedido para tu agente, en cualquier app de tu Mac. Suelta la tecla y el texto está ahí, escrito en tu Mac y no en un servidor.",
+    lede: "Dicta un correo, un mensaje de Slack o un pedido para tu agente, en cualquier app de tu Mac. Suelta la tecla y el texto está ahí, escrito en tu Mac.",
     fine: "Gratis. En la misma app que toma las notas de tus reuniones. Apple Silicon, macOS 14.4 o posterior.",
     seeHow: "Mira cómo funciona",
     hero: {
@@ -178,9 +178,9 @@ export const content: Content = {
       words: ["Ximena", "Kubernetes", "pgvector"],
     },
     mac: {
-      title: "Tu voz se queda en tu Mac.",
-      text: "El modelo de voz corre en tu Mac, así que nada de lo que dictas se envía a ningún lado. Los últimos 50 dictados se guardan ahí, por si necesitas uno otra vez. Nunca escucha en un campo de contraseña.",
-      screen: "Los últimos dictados, guardados solo en este Mac",
+      title: "Cada dictado, para encontrarlo otra vez.",
+      text: "Tu Mac convierte la voz en texto. Después, cada dictado se guarda en tu cuenta de Recordem con su audio, para buscarlo, volver a escucharlo y que tus agentes lo lean. Puedes desactivarlo en Ajustes, o correr Recordem en tu propio servidor. Nunca escucha en un campo de contraseña.",
+      screen: "Dictados en Recordem en la web, con su audio",
       recent: [
         { text: "¿Puedes avisar a los clientes del piloto el martes por la tarde?", when: "2 min" },
         { text: "Escribe una prueba de la exportación con un archivo de 2 GB.", when: "10:42" },

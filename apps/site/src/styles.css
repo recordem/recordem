@@ -158,3 +158,5 @@ body { margin: 0; background: var(--bg); }
 .site .recent .said-text { color: var(--text); font-size: var(--text-md); }
 .site .recent .row .icon { color: var(--text-3); }
 .site .chat .chat-ask + .chat-ask { margin-top: calc(var(--space-2) * -1); }
+.site .recent .shot-title { padding: var(--space-4) var(--space-4) var(--space-2); }
+.site .recent .row .main { gap: 2px; }
