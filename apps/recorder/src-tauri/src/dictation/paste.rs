@@ -274,3 +274,11 @@ pub fn before_cursor() -> Option<char> {
         s.to_string().chars().last()
     }
 }
+
+/// The name of the app in front ("Slack"): where the text went. On the main thread.
+pub fn frontmost() -> Option<String> {
+    #[allow(unused_unsafe)]
+    // SAFETY: AppKit's shared workspace, read on the main thread as the caller promises.
+    let name = unsafe { objc2_app_kit::NSWorkspace::sharedWorkspace().frontmostApplication()?.localizedName()? };
+    Some(name.to_string()).filter(|n| !n.is_empty())
+}

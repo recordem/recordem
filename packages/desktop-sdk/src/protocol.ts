@@ -41,6 +41,8 @@ export type InitConfig = {
   voiceHq?: boolean;
   /** Keep the audio files after they are sent; default false. */
   keepAudio?: boolean;
+  /** Send a call's audio after its transcript; default true. Off: create the recording with `config: { tracks: [] }`. */
+  sendAudio?: boolean;
   /** Send what the call window looked like when reading it broke; default false. */
   shareReaderDumps?: boolean;
   /** The name of the person on this computer, when the call app doesn't show it. */

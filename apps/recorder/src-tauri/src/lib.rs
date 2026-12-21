@@ -283,6 +283,7 @@ fn settings(c: &config::Config) -> Settings {
         mic_device: Some(c.mic_device.clone().unwrap_or_default()),
         voice_hq: Some(c.voice_hq),
         keep_audio: Some(c.keep_audio),
+        send_audio: Some(c.send_audio),
         share_reader_dumps: Some(c.share_reader_dumps),
         self_name: Some(c.account.clone()),
         owner: Some(c.person().unwrap_or_default()),
@@ -615,6 +616,7 @@ struct ConfigView {
     ui_language: String,
     languages: Vec<String>,
     keep_audio: bool,
+    send_audio: bool,
     voice_hq: bool,
     launch_at_login: bool,
     share_reader_dumps: bool,
@@ -642,6 +644,7 @@ async fn get_config(app: AppHandle) -> ConfigView {
         ui_language: c.ui_language,
         languages: config::languages(&c.languages),
         keep_audio: c.keep_audio,
+        send_audio: c.send_audio,
         share_reader_dumps: c.share_reader_dumps,
         voice_hq: c.voice_hq,
         launch_at_login: c.launch_at_login,
@@ -664,6 +667,7 @@ struct Patch {
     ui_language: Option<String>,
     languages: Option<Vec<String>>,
     keep_audio: Option<bool>,
+    send_audio: Option<bool>,
     share_reader_dumps: Option<bool>,
     voice_hq: Option<bool>,
     launch_at_login: Option<bool>,
@@ -696,7 +700,13 @@ fn configure_engine(app: &AppHandle) {
     let mut knows = st.engine_knows.lock().unwrap();
     let c = config::load();
     match e.configure(&settings(&c)) {
-        Ok(()) => *knows = c.person(),
+        Ok(()) => {
+            // Someone signed in: their dictations that waited can go now.
+            if *knows != c.person() {
+                dictation::outbox::send();
+            }
+            *knows = c.person();
+        }
         Err(err) => eprintln!("engine settings: {err}"),
     }
 }
@@ -716,7 +726,7 @@ async fn set_config(app: AppHandle, patch: Patch) -> Result<(), String> {
             set_addresses(c, &api, &auth, &web);
         }
         macro_rules! take { ($($f:ident),*) => { $(if let Some(v) = patch.$f { c.$f = v; })* } }
-        take!(ui_language, keep_audio, share_reader_dumps, voice_hq, launch_at_login, vocabulary, live, dictation);
+        take!(ui_language, keep_audio, send_audio, share_reader_dumps, voice_hq, launch_at_login, vocabulary, live, dictation);
         if let Some(l) = patch.languages {
             c.languages = config::languages(&l.join(",")).join(",");
         }
@@ -1197,6 +1207,8 @@ async fn register(app: &AppHandle, id: &str) -> anyhow::Result<()> {
         app: k.call.app.as_deref(),
         title: k.title.as_deref(),
         upload: true,
+        // Sending no audio: the server takes the recording as complete with its transcript.
+        config: (!cfg.send_audio).then(|| serde_json::json!({ "tracks": [] })),
     })
     .await?;
     let mut named = None;
@@ -1569,7 +1581,7 @@ fn on_event(app: &AppHandle, e: Event) {
             }
             changed(app);
         }
-        Event::Dictation { id, state, level, text, took_ms, error, .. } => dictation::send(dictation::In::Engine { id, state, level, text, took_ms, error }),
+        Event::Dictation { id, state, level, text, language, took_ms, error, model, audio } => dictation::send(dictation::In::Engine { id, state, level, text, language, took_ms, error, model, audio }),
         Event::ModelDownload { model: Some(model), done, ready, error, total } => {
             if ready || error.is_some() {
                 st.downloads.lock().unwrap().remove(&model);
@@ -1811,6 +1823,8 @@ pub fn run() {
             }
             if cfg.signed_in() {
                 get_models(&handle);
+                // Dictations that couldn't go before: offline, or the app was closed first.
+                dictation::outbox::send();
             }
             // A recordem:// link, whether it launched the app or arrived while it runs.
             let h = handle.clone();

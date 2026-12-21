@@ -44,6 +44,14 @@ fn write(w: &mut hound::WavWriter<std::io::BufWriter<std::fs::File>>, samples: &
     Ok(())
 }
 
+/// A whole clip as a 16-bit WAV file (a dictation's audio).
+pub fn write_wav(p: &Path, samples: &[f32]) -> anyhow::Result<()> {
+    let mut w = writer(p)?;
+    write(&mut w, samples)?;
+    w.finalize()?;
+    Ok(())
+}
+
 /// Records until `stop` is cancelled (or the capture fails). Returns the peak level seen on each channel, so the
 /// app can warn when a channel stayed silent (usually a missing macOS permission). `live`, when given, gets a copy of
 /// every frame (the live transcript); it is dropped, which ends that transcript, when the recording ends. While

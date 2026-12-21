@@ -98,7 +98,9 @@ system's language, which may not be the one picked in Settings.
 
 **Dictation** (`src-tauri/src/dictation/`, `engine/src/dictation.rs`): a global shortcut (⌥ Space) held or tapped, Esc to
 give up, and the text goes in where the cursor is, through the clipboard, which is put back. The live model writes it and
-stays loaded while dictation is on. It never leaves the Mac: the last 50 are in `dictations.json`. A call being recorded
+stays loaded while dictation is on. The last 50 are in `dictations.json`; each also goes to the account like a call
+(`dictation/outbox.rs`: `PUT /v1/dictations/{id}`, then its 16 kHz WAV), unless Settings say no (`dictation.send`, `.send_audio`),
+waiting in `dictations-unsent/` while offline or while someone else is signed in. A call being recorded
 has silence in its place. Off until turned on, as it needs Accessibility; never in a password field. Measured in a
 virtual Mac with no GPU or Neural Engine (Parakeet v3, 2 s phrase): 0.3 s from letting go of the key to the text.
 

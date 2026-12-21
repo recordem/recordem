@@ -33,6 +33,9 @@ pub struct Config {
     /// Keep a local copy of the audio after it is sent (off: the server's copy is the only one).
     #[serde(default)]
     pub keep_audio: bool,
+    /// Send a call's audio after its transcript, to play it back on the web (off: only the transcript goes).
+    #[serde(default = "yes")]
+    pub send_audio: bool,
     /// Also record your own microphone at 48 kHz, without echo cancellation, as its own track: to hear yourself
     /// (pronunciation, pace) months later. The call's own mix stays 16 kHz.
     #[serde(default = "yes")]
@@ -91,11 +94,16 @@ pub struct Dictation {
     pub fillers: bool,
     /// Names and terms, one per line; apart from the calls' vocabulary.
     pub words: String,
+    /// Keep each dictation in the account too, like the calls (dictation/outbox.rs): to find it, play it back and let
+    /// agents read it.
+    pub send: bool,
+    /// With its audio (off: only the text).
+    pub send_audio: bool,
 }
 
 impl Default for Dictation {
     fn default() -> Self {
-        Dictation { on: false, shortcut: "Alt+Space".into(), fillers: true, words: String::new() }
+        Dictation { on: false, shortcut: "Alt+Space".into(), fillers: true, words: String::new(), send: true, send_audio: true }
     }
 }
 
@@ -249,10 +257,10 @@ mod tests {
     #[test]
     fn the_settings_of_older_versions_stay() {
         let old: Config = serde_json::from_str(r#"{"api_url":"https://a","refresh_token":"r","languages":"pt","on_call":"auto","asr_live":"whisper","asr_final":"parakeet:ultra","onboarded":true,"unnamed":true,"keep_audio":true}"#).unwrap();
-        assert!(old.signed_in() && old.onboarded && old.unnamed && old.keep_audio && old.live && old.voice_hq && old.launch_at_login);
+        assert!(old.signed_in() && old.onboarded && old.unnamed && old.keep_audio && old.send_audio && old.live && old.voice_hq && old.launch_at_login);
         assert_eq!((old.asr_live.as_str(), old.asr_final.as_str(), old.on_call.as_str(), old.languages.as_str()), ("whisper", "parakeet:ultra", "auto", "pt"));
         assert_eq!(old.ui_language, "");
-        assert_eq!(old.dictation, Dictation { on: false, shortcut: "Alt+Space".into(), fillers: true, words: String::new() });
+        assert_eq!(old.dictation, Dictation { on: false, shortcut: "Alt+Space".into(), fillers: true, words: String::new(), send: true, send_audio: true });
         let older: Config = serde_json::from_str(r#"{"refresh_token":"r"}"#).unwrap();
         assert_eq!(older.asr_final, "whisper", "from before there was a choice");
     }

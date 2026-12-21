@@ -109,6 +109,8 @@ function dictation(s) {
     <div><div class="group">
       <div class="setting"><div class="lab"><b>${t("dc_shortcut")}</b><span>${t("dc_shortcut_sub")}</span>${warn ? `<span class="hint warn" role="alert">${esc(warn)}</span>` : ""}</div><div class="ctl">${key}</div></div>
       ${switchRow("dictation.fillers", t("dc_fillers"), t("dc_fillers_sub"), d.fillers)}
+      ${switchRow("dictation.send", t("dc_send"), t("dc_send_sub"), d.send)}
+      ${d.send ? switchRow("dictation.send_audio", t("dc_send_audio"), t("dc_send_audio_sub"), d.send_audio) : ""}
     </div><p class="hint" style="margin-top:8px">${t("dc_kept_out")}</p></div>
     <div><h3>${t("dc_words")}</h3><div class="tags">${words().map((w) => `<span class="tag"><span>${esc(w)}</span><button data-do="drop_word" data-arg="${esc(w)}" aria-label="${esc(t("dc_remove", { name: w }))}">${ICONS.close}</button></span>`).join("")}
       <input class="input" id="word" placeholder="${t("dc_add_hint")}" aria-label="${t("dc_add_hint")}" spellcheck="false"><button class="btn btn-sm" data-do="add_word">${t("dc_add")}</button></div></div>
@@ -161,6 +163,7 @@ function settings(s) {
         ${setting(t("s_model"), model, `<button class="btn" data-do="go_to" data-arg="models">${t("dc_shortcut_change")}</button>`)}
         ${switchRow("live", t("s_live"), t("s_live_sub"), c.live)}
         ${switchRow("voice_hq", t("s_hq"), t("s_hq_sub"), c.voice_hq)}
+        ${switchRow("send_audio", t("s_send_audio"), t("s_send_audio_sub"), c.send_audio)}
         ${switchRow("keep_audio", t("s_keep"), t("s_keep_sub"), c.keep_audio)}
         ${switchRow("share_reader_dumps", t("s_dumps"), t("s_dumps_sub"), c.share_reader_dumps)}
         <div class="setting stack"><label class="lab" for="vocabulary"><b>${t("s_vocab")}</b><span>${t("s_vocab_sub")}</span></label><textarea class="input" id="vocabulary" data-set="vocabulary" rows="3" spellcheck="false">${esc(c.vocabulary)}</textarea></div>

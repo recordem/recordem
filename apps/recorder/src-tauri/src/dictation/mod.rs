@@ -4,6 +4,7 @@
 pub mod history;
 pub mod hotkey;
 mod keys;
+pub mod outbox;
 pub mod paste;
 mod text;
 
@@ -20,7 +21,7 @@ use tauri::{AppHandle, Emitter};
 
 pub enum In {
     Key(Key),
-    Engine { id: u64, state: DictationState, level: Option<f32>, text: Option<String>, took_ms: Option<u64>, error: Option<String> },
+    Engine { id: u64, state: DictationState, level: Option<f32>, text: Option<String>, language: Option<String>, took_ms: Option<u64>, error: Option<String>, model: Option<String>, audio: Option<String> },
     /// The settings changed, or a permission did.
     Settings,
     /// Settings is waiting for a new shortcut to be pressed: ours lets go of the keyboard.
@@ -60,7 +61,7 @@ pub fn begin(app: &AppHandle) {
     let _ = QUEUE.set(tx.clone());
     std::thread::spawn(move || heard.into_iter().try_for_each(|k| tx.send(In::Key(k))));
     let app = app.clone();
-    std::thread::spawn(move || Desk { app, keys: Keys::Idle, id: Current::default(), since: Instant::now(), until: None, hotkey: None, shortcut: None, ready: None, esc: None, choosing: false, pressed: None, others: None, stopped: None }.run(rx));
+    std::thread::spawn(move || Desk { app, keys: Keys::Idle, id: Current::default(), since: Instant::now(), until: None, hotkey: None, shortcut: None, ready: None, esc: None, choosing: false, pressed: None, others: None, stopped: None, said: None }.run(rx));
     send(In::Settings);
 }
 
@@ -93,6 +94,14 @@ struct Desk {
     /// Whether another app takes keys first, and when that was last looked at.
     others: Option<(Instant, bool)>,
     stopped: Option<Instant>,
+    /// The dictation going on, as the account will know it: its id, and when it started.
+    said: Option<Said>,
+}
+
+struct Said {
+    id: String,
+    at: chrono::DateTime<chrono::Utc>,
+    began: Instant,
 }
 
 /// Runs `each` on everything that comes, or on None when nothing did for as long as `wait` says, and `always` after
@@ -106,6 +115,14 @@ fn attend<S, T>(queue: &Receiver<T>, s: &mut S, wait: impl Fn(&S) -> Duration, e
         }
         always(s);
     }
+}
+
+/// What the engine said about how it was written.
+struct Heard {
+    language: Option<String>,
+    model: Option<String>,
+    /// The audio was written, to go with the text.
+    audio: bool,
 }
 
 /// Which dictation an answer may be about: the last one, until it is given up on.
@@ -136,16 +153,19 @@ impl Desk {
     fn take(&mut self, what: Option<In>) {
         match what {
             Some(In::Key(k)) => self.key(k),
-            Some(In::Engine { id, state, level, text, took_ms, error }) if self.id.is(id) => match state {
+            Some(In::Engine { id, state, level, text, language, took_ms, error, model, audio }) if self.id.is(id) => match state {
                 DictationState::Listening if self.keys.listening() => self.pill(Pill::Listening { level: level.unwrap_or(0.0) }),
                 DictationState::Listening => {}
-                DictationState::Done => self.write(text.unwrap_or_default(), took_ms),
+                DictationState::Done => self.write(text.unwrap_or_default(), took_ms, Heard { language, model, audio: audio.is_some() }),
                 DictationState::Failed => {
+                    self.forget_audio();
                     eprintln!("dictation: {}", error.unwrap_or_default());
                     self.say(t("err_generic"));
                     self.over();
                 }
             },
+            // Too late for the cursor: its audio, if any, has no text to go with.
+            Some(In::Engine { audio: Some(path), .. }) => drop(std::fs::remove_file(path)),
             Some(In::Engine { .. }) => {}
             Some(In::Settings) => self.settle(),
             Some(In::Choosing(on)) => {
@@ -333,6 +353,7 @@ impl Desk {
                     let _ = e.cancel_dictation(self.id.0);
                 }
                 self.id.give_up();
+                self.forget_audio();
                 self.rest();
                 windows::hide_pill(&self.app);
             }
@@ -354,7 +375,16 @@ impl Desk {
             self.keys = Keys::Idle;
             return self.say(t("dc_secure"));
         }
-        let d = StartDictation { id, vocabulary: config::load().dictation.words };
+        let c = config::load();
+        self.forget_audio();
+        let said = Said { id: uuid::Uuid::new_v4().to_string(), at: chrono::Utc::now(), began: Instant::now() };
+        // The audio is kept only to go to the account with the text.
+        let audio_to = (c.signed_in() && c.dictation.send && c.dictation.send_audio).then(|| outbox::audio_path(&said.id).to_string_lossy().to_string());
+        if audio_to.is_some() {
+            let _ = std::fs::create_dir_all(outbox::audio_path(&said.id).parent().expect("a folder"));
+        }
+        self.said = Some(said);
+        let d = StartDictation { id, vocabulary: c.dictation.words, audio_to };
         if let Err(e) = crate::engine(&self.app).and_then(|e| e.start_dictation(&d).map_err(|e| e.to_string())) {
             eprintln!("dictation: {e}");
             self.keys = Keys::Idle;
@@ -366,8 +396,16 @@ impl Desk {
         }
     }
 
-    /// The text is here: cleaned, put where the cursor is, and kept in the history.
-    fn write(&mut self, said: String, took_ms: Option<u64>) {
+    /// An audio file that won't go anywhere: the dictation it was for ended without a text.
+    fn forget_audio(&mut self) {
+        if let Some(s) = self.said.take() {
+            outbox::drop_audio(&s.id);
+        }
+    }
+
+    /// The text is here: cleaned, put where the cursor is, kept in the history and, when the person keeps their
+    /// dictations in their account, on its way there (outbox.rs).
+    fn write(&mut self, said: String, took_ms: Option<u64>, heard: Heard) {
         let c = config::load();
         let mut text = text::with_names(&said, &c.dictation.words);
         if c.dictation.fillers {
@@ -375,10 +413,26 @@ impl Desk {
         }
         let text = text.trim().to_string();
         if text.is_empty() {
+            self.forget_audio();
             self.say(t("dc_nothing"));
             return self.over();
         }
         history::add(&text);
+        if let Some(s) = self.said.take() {
+            match c.person().filter(|_| c.dictation.send) {
+                Some(person) => {
+                    let ms = self.stopped.map_or(s.began.elapsed(), |at| at.saturating_duration_since(s.began)).as_millis() as u64;
+                    let app = self.on_main(paste::frontmost);
+                    let dictation = crate::api::Dictation { started_at: s.at.to_rfc3339(), duration_ms: ms, text: text.clone(), language: heard.language, model: heard.model, app };
+                    outbox::keep(&outbox::Pending { id: s.id.clone(), person, dictation });
+                    if !heard.audio {
+                        outbox::drop_audio(&s.id);
+                    }
+                    outbox::send();
+                }
+                None => outbox::drop_audio(&s.id),
+            }
+        }
         if hotkey::secure_input() {
             self.say(t("dc_secure"));
             return self.over();

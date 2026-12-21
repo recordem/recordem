@@ -30,6 +30,9 @@ pub struct NewRecording<'a> {
     pub title: Option<&'a str>,
     /// Also an upload token, for the engine to send the recording with.
     pub upload: bool,
+    /// What to capture (RecordingConfig): `{"tracks": []}` when no audio will be sent.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub config: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -142,4 +145,29 @@ pub async fn rename(c: &Config, meeting_id: &str, title: &str) -> anyhow::Result
 /// A meeting's page in the portal.
 pub fn meeting_url(c: &Config, meeting_id: &str) -> String {
     format!("{}/m/{meeting_id}", c.web_url.trim_end_matches('/'))
+}
+
+/// A dictation as the account keeps it (PutDictation).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Dictation {
+    pub started_at: String,
+    pub duration_ms: u64,
+    pub text: String,
+    pub language: Option<String>,
+    pub model: Option<String>,
+    pub app: Option<String>,
+}
+
+/// Keeps a dictation in the account; the same id again changes nothing new.
+pub async fn put_dictation(c: &Config, id: &str, d: &Dictation) -> anyhow::Result<()> {
+    let r = client().put(url(c, &format!("/dictations/{id}"))).bearer_auth(crate::oauth::bearer(c).await?).json(d).send().await?;
+    check(r).await?;
+    Ok(())
+}
+
+/// Its audio, after it (16 kHz WAV).
+pub async fn put_dictation_audio(c: &Config, id: &str, wav: Vec<u8>) -> anyhow::Result<()> {
+    let r = client().put(url(c, &format!("/dictations/{id}/audio"))).bearer_auth(crate::oauth::bearer(c).await?).header("content-type", "audio/wav").body(wav).send().await?;
+    check(r).await?;
+    Ok(())
 }

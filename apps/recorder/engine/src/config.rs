@@ -29,6 +29,8 @@ pub struct Config {
     pub voice_hq: bool,
     /// Keep the audio after it is sent.
     pub keep_audio: bool,
+    /// Send a call's audio after its transcript (off: only the transcript goes).
+    pub send_audio: bool,
     /// Send what the call app's window looked like when reading it broke (dumps.rs).
     pub share_reader_dumps: bool,
     /// The person on this computer, when the call app doesn't say (participants.rs).
@@ -55,6 +57,7 @@ impl Default for Config {
             mic_device: None,
             voice_hq: true,
             keep_audio: false,
+            send_audio: true,
             share_reader_dumps: false,
             account: String::new(),
             owner: None,
@@ -102,6 +105,9 @@ pub fn apply(s: &Settings) {
     }
     if let Some(v) = s.keep_audio {
         c.keep_audio = v;
+    }
+    if let Some(v) = s.send_audio {
+        c.send_audio = v;
     }
     if let Some(v) = s.share_reader_dumps {
         c.share_reader_dumps = v;

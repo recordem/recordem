@@ -782,16 +782,18 @@ impl Engine {
             return Some(pass.token);
         }
         self.status(id, UploadStatus::Uploading, Some(1000), None);
-        // The text first (the part that matters), then the audio: the whole call, and your own voice in high quality.
-        // All idempotent, so a retry resends everything. Each asks again whether it may go: uploading an hour of audio takes
-        // minutes, and someone else can have signed in meanwhile.
+        // The text first (the part that matters), then the audio: the whole call, and your own voice in high quality,
+        // unless the person sends no audio (`send_audio`). All idempotent, so a retry resends everything. Each asks again
+        // whether it may go: uploading an hour of audio takes minutes, and someone else can have signed in meanwhile.
         let sent = async {
             api::deliver(&pass.target()?, id, &transcript).await?;
-            let d = dir.to_path_buf();
-            let (mix, voice) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> { Ok((capture::call_m4a(&d)?, capture::voice_m4a(&d)?)) }).await??;
-            api::upload_track(&pass.target()?, id, "mix", &mix).await?;
-            if let Some(v) = voice {
-                api::upload_track(&pass.target()?, id, "mic_hq", &v).await?;
+            if cfg.send_audio {
+                let d = dir.to_path_buf();
+                let (mix, voice) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> { Ok((capture::call_m4a(&d)?, capture::voice_m4a(&d)?)) }).await??;
+                api::upload_track(&pass.target()?, id, "mix", &mix).await?;
+                if let Some(v) = voice {
+                    api::upload_track(&pass.target()?, id, "mic_hq", &v).await?;
+                }
             }
             // The reader's broken snapshots, when allowed: a failure here doesn't hold the recording back.
             if cfg.share_reader_dumps {

@@ -1,6 +1,6 @@
 // Dictation: what the person says, as text, for the host to put where the cursor is. The microphone is open only while
-// they dictate; a thread keeps the speech model loaded, so a short phrase comes back in a moment. Nothing is written to
-// disk and nothing leaves this computer.
+// they dictate; a thread keeps the speech model loaded, so a short phrase comes back in a moment. Nothing leaves this
+// computer from here: a host that keeps dictations elsewhere asks for the audio as a file (`audio_to`) and sends it.
 //
 // A call may be recorded at the same time, from the same microphone. What is dictated isn't said to the call, so the
 // recording's mic is silence meanwhile (capture.rs asks `keeps_out`), and the pass after the last call waits
@@ -56,7 +56,7 @@ type Emit = Arc<dyn Fn(Event) + Send + Sync>;
 enum Job {
     /// Load this model, or let go of the one loaded.
     Model(Option<String>),
-    Begin { id: u64, vocabulary: String, alive: Arc<AtomicBool>, emit: Emit },
+    Begin { id: u64, vocabulary: String, audio_to: Option<String>, alive: Arc<AtomicBool>, emit: Emit },
     Audio(Vec<f32>),
     Finish { stopped: Instant },
 }
@@ -106,7 +106,7 @@ impl Dictation {
         OUT_UNTIL.store(u64::MAX, Ordering::Relaxed);
         ACTIVE.fetch_add(1, Ordering::Relaxed);
         let writer = self.writer();
-        let _ = writer.send(Job::Begin { id, vocabulary: p.vocabulary.clone(), alive: alive.clone(), emit: emit.clone() });
+        let _ = writer.send(Job::Begin { id, vocabulary: p.vocabulary.clone(), audio_to: p.audio_to.clone(), alive: alive.clone(), emit: emit.clone() });
         let going = self.going.clone();
         tokio::spawn(async move {
             let heard = listen(id, &stop, &alive, &writer, &emit).await;
@@ -116,7 +116,7 @@ impl Dictation {
             if let Err(e) = heard
                 && alive.swap(false, Ordering::Relaxed)
             {
-                emit(Event::Dictation { id, state: DictationState::Failed, level: None, text: None, language: None, took_ms: None, error: Some(e.to_string()) });
+                emit(Event::Dictation { id, state: DictationState::Failed, level: None, text: None, language: None, took_ms: None, error: Some(e.to_string()), model: None, audio: None });
             }
             let _ = writer.send(Job::Finish { stopped: Instant::now() });
         });
@@ -157,7 +157,7 @@ async fn listen(id: u64, stop: &CancellationToken, alive: &AtomicBool, writer: &
                 let audio = frame.map_err(|e| anyhow::anyhow!("the microphone stopped: {e}"))?.raw_mic.to_vec();
                 loudest = loudest.max(level(&audio));
                 if told.is_none_or(|t| t.elapsed() >= Duration::from_millis(80)) {
-                    emit(Event::Dictation { id, state: DictationState::Listening, level: Some(loudest), text: None, language: None, took_ms: None, error: None });
+                    emit(Event::Dictation { id, state: DictationState::Listening, level: Some(loudest), text: None, language: None, took_ms: None, error: None, model: None, audio: None });
                     (loudest, told) = (0.0, Some(Instant::now()));
                 }
                 let _ = writer.send(Job::Audio(audio));
@@ -180,6 +180,8 @@ struct Draft {
     alive: Arc<AtomicBool>,
     emit: Emit,
     audio: Vec<f32>,
+    /// All of it, when the host asked for the audio (`audio_to`): `audio` is let go of as it is written.
+    heard: Option<(String, Vec<f32>)>,
     text: Vec<String>,
     /// The first thing that went wrong; told at the end.
     error: Option<String>,
@@ -210,12 +212,16 @@ impl Writer {
                         eprintln!("dictation: {e}");
                     }
                 }
-                Job::Begin { id, vocabulary, alive, emit } => {
+                Job::Begin { id, vocabulary, audio_to, alive, emit } => {
                     self.language = None;
-                    draft = Some(Draft { id, vocabulary, alive, emit, audio: vec![], text: vec![], error: None });
+                    let heard = audio_to.map(|p| (p, vec![]));
+                    draft = Some(Draft { id, vocabulary, alive, emit, audio: vec![], heard, text: vec![], error: None });
                 }
                 Job::Audio(a) => {
                     let Some(d) = draft.as_mut().filter(|d| d.alive.load(Ordering::Relaxed)) else { continue };
+                    if let Some((_, all)) = d.heard.as_mut() {
+                        all.extend_from_slice(&a);
+                    }
                     d.audio.extend(a);
                     if d.audio.len() >= AHEAD && d.error.is_none() {
                         d.error = self.write(d, false).err().map(|e| e.to_string());
@@ -232,7 +238,17 @@ impl Writer {
                         }
                         let state = if d.error.is_some() { DictationState::Failed } else { DictationState::Done };
                         let text = d.error.is_none().then(|| d.text.join(" "));
-                        (d.emit)(Event::Dictation { id: d.id, state, level: None, text, language: self.language.clone(), took_ms: Some(stopped.elapsed().as_millis() as u64), error: d.error });
+                        let took_ms = Some(stopped.elapsed().as_millis() as u64);
+                        let model = self.engine.as_ref().filter(|_| d.error.is_none()).map(|(_, e)| e.name());
+                        // The audio only goes with a text: a failed dictation has nothing to keep.
+                        let audio = d.heard.take().filter(|_| d.error.is_none()).and_then(|(path, all)| match capture::write_wav(std::path::Path::new(&path), &all) {
+                            Ok(()) => Some(path),
+                            Err(e) => {
+                                eprintln!("dictation audio not written: {e}");
+                                None
+                            }
+                        });
+                        (d.emit)(Event::Dictation { id: d.id, state, level: None, text, language: self.language.clone(), took_ms, error: d.error, model, audio });
                     }
                     WRITING.fetch_sub(1, Ordering::Relaxed);
                     ACTIVE.fetch_sub(1, Ordering::Relaxed);

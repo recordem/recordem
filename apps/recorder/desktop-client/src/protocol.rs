@@ -97,6 +97,10 @@ pub struct Settings {
     /// Keep the audio files after they are sent; default false.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub keep_audio: Option<bool>,
+    /// Send a call's audio after its transcript; default true. Off: only the transcript goes, and the recording should
+    /// be created with `config.tracks: []` so the server takes it as complete.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send_audio: Option<bool>,
     /// Send what the call window looked like when reading it broke; default false.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub share_reader_dumps: Option<bool>,
@@ -191,6 +195,10 @@ pub struct StartDictation {
     /// Names and terms to expect, one per line.
     #[serde(default)]
     pub vocabulary: String,
+    /// Where to write what was said as audio (WAV, 16 kHz mono), for a host that sends it somewhere; written before
+    /// the `done` event, which names it in `audio`. None: no audio is kept.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audio_to: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -313,6 +321,12 @@ pub enum Event {
         took_ms: Option<u64>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         error: Option<String>,
+        /// When done: the speech model that wrote it ("whisper large-v3-turbo").
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model: Option<String>,
+        /// When done and `audio_to` was given: that file, written.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        audio: Option<String>,
     },
     PermissionStatus { permission: Permission, status: PermissionStatus },
     /// The recording's mic is silence (`setMuted`, or the call's own mute button).
