@@ -22,6 +22,6 @@ The app and this site are in [English](https://recordem.dev/), [Portuguese](http
 
 ## Run it
 
-- [Download for Mac](https://github.com/recordem/recordem/releases/latest): Apple silicon, macOS 14.4 or later.
+- [Download for Mac](https://github.com/recordem/recordem/releases/latest/download/Recordem.dmg): Apple silicon, macOS 14.4 or later.
 - [Source and docs](https://github.com/recordem/recordem#readme): self-hosting with Postgres and Redis.
 - [Web app](https://app.recordem.dev): calendar, search, notes, transcripts and the steps to connect an agent.

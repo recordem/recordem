@@ -48,23 +48,40 @@ const labels = (() => {
   return found;
 })();
 
-export async function signIn(returnTo = location.pathname + location.search) {
+const TRIED = "recordem.tried", LEFT = "recordem.left";
+/** Whether to look for a session at the identity provider without asking: whoever signed in to the Mac app did it in this
+ * browser, and would be asked again here. Once per tab; not just after signing out (that session may still be ending),
+ * nor for a visit from a campaign, whose labels the way there and back would lose. */
+export function maySignInQuietly() {
+  try { return !labels.length && !sessionStorage.getItem(TRIED) && Date.now() - Number(localStorage.getItem(LEFT) ?? 0) > 60_000; } catch { return false; }
+}
+
+/** `quiet`: only if nothing has to be asked; if something does, back to `returnTo` still signed out. */
+export async function signIn(returnTo = location.pathname + location.search, quiet = false) {
+  if (quiet) sessionStorage.setItem(TRIED, "1");
   const verifier = b64url(crypto.getRandomValues(new Uint8Array(32)));
   const state = b64url(crypto.getRandomValues(new Uint8Array(16)));
-  sessionStorage.setItem(`recordem.pkce.${state}`, JSON.stringify({ verifier, returnTo }));
+  sessionStorage.setItem(`recordem.pkce.${state}`, JSON.stringify({ verifier, returnTo, quiet }));
   const challenge = b64url(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier)));
   const q = new URLSearchParams({
     response_type: "code", client_id: CLIENT_ID, redirect_uri: redirectUri(), scope: SCOPE, state,
     code_challenge: challenge, code_challenge_method: "S256", resource: __API_AUDIENCE__,
-    ...Object.fromEntries(labels),
+    ...(quiet ? { prompt: "none" } : {}), ...Object.fromEntries(labels),
   });
-  location.assign(`${__AUTH_URL__}/api/auth/oauth2/authorize?${q}`);
+  const url = `${__AUTH_URL__}/api/auth/oauth2/authorize?${q}`;
+  // Nobody asked for the quiet one: "back" doesn't stop at it.
+  if (quiet) location.replace(url); else location.assign(url);
 }
 
 /** Revokes the refresh token, forgets the tokens, and ends the identity provider's session (so the next sign-in asks). */
 export async function signOut() {
   // After a refresh going on, which would sign back in.
-  const t = await navigator.locks.request(KEY, () => { const t = load(); save(null); return t; });
+  const t = await navigator.locks.request(KEY, () => {
+    const t = load();
+    try { localStorage.setItem(LEFT, String(Date.now())); } catch { /* storage is off */ }
+    save(null);
+    return t;
+  });
   if (t?.refresh) {
     await fetch(TOKEN_URL.replace(/\/token$/, "/revoke"), {
       method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" },
@@ -90,9 +107,10 @@ export const completeSignIn = () => (completing ??= complete().finally(() => (co
 
 async function complete(): Promise<string> {
   const q = new URLSearchParams(location.search);
-  if (q.get("error")) throw new Error(q.get("error_description") ?? q.get("error")!);
   const state = q.get("state") ?? "";
-  const saved = JSON.parse(sessionStorage.getItem(`recordem.pkce.${state}`) ?? "null") as { verifier: string; returnTo: string } | null;
+  const saved = JSON.parse(sessionStorage.getItem(`recordem.pkce.${state}`) ?? "null") as { verifier: string; returnTo: string; quiet?: boolean } | null;
+  if (q.get("error") && saved?.quiet) { sessionStorage.removeItem(`recordem.pkce.${state}`); return saved.returnTo; }
+  if (q.get("error")) throw new Error(q.get("error_description") ?? q.get("error")!);
   // Used before (back, then signed in again): another one, which doesn't ask again.
   if (!saved) { await signIn("/"); return new Promise(() => {}); }
   sessionStorage.removeItem(`recordem.pkce.${state}`);

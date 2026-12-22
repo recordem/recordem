@@ -196,7 +196,9 @@ jobs:
             --arg url "https://github.com/$GITHUB_REPOSITORY/releases/download/v$VERSION/Recordem.app.tar.gz" \
             '{version: $v, notes: $notes, pub_date: $date, platforms: {"darwin-aarch64": {signature: $sig, url: $url}}}' > "$D/latest.json"
           cat "$D/latest.json"
-          files=("$D/Recordem-$VERSION.dmg" "$D/Recordem.app.tar.gz" "$D/Recordem.app.tar.gz.sig" "$D/latest.json")
+          # Also under a fixed name: releases/latest/download/Recordem.dmg, what the site and the portal link to.
+          cp "$D/Recordem-$VERSION.dmg" "$D/Recordem.dmg"
+          files=("$D/Recordem-$VERSION.dmg" "$D/Recordem.dmg" "$D/Recordem.app.tar.gz" "$D/Recordem.app.tar.gz.sig" "$D/latest.json")
           if [ "$READY" = true ]; then
             gh release create "v$VERSION" "${files[@]}" --title "Recordem $VERSION" --generate-notes --target "$GITHUB_SHA" --latest
           else

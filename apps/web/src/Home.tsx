@@ -109,7 +109,7 @@ export function Home() {
                 <div className="empty">
                   <b>{picked ? t("none_day") : t("none_month", { month: tr.month(month) })}</b>
                   <p>{t("none_sub")}</p>
-                  {!items.length && <a className="btn" href="https://github.com/recordem/recordem/releases/latest">{t("get_app")}</a>}
+                  {!items.length && <a className="btn" href="https://github.com/recordem/recordem/releases/latest/download/Recordem.dmg">{t("get_app")}</a>}
                 </div>
               )}
               {days.map((k) => (

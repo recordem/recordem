@@ -15,6 +15,15 @@ test("signs out, and back in with the same account", { tag: "@critical" }, async
   await expect(page.getByText("No meetings in")).toBeVisible();
 });
 
+test("who signed in to the Mac app in this browser isn't asked again in the portal", async ({ page, user }) => {
+  const { meeting_id } = await user.recorded({ title: "Weekly sync", said: [["me", "Hello."]] });
+  // What the app's sign-in leaves: the identity provider's session, and nothing of the portal's.
+  await page.evaluate(() => { localStorage.clear(); sessionStorage.clear(); });
+  await page.goto(`/m/${meeting_id}`);
+  await expect(page.getByText("Weekly sync").first()).toBeVisible();
+  await expect(page).toHaveURL(new RegExp(`/m/${meeting_id}$`));
+});
+
 test("another person sees none of it", { tag: "@critical" }, async ({ page, user, browser }) => {
   const { meeting_id } = await user.recorded({ title: "Private talk", said: [["me", "Hello."]] });
   const other = await (await browser.newContext()).newPage();

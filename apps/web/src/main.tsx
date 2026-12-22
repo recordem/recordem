@@ -4,7 +4,7 @@ import { StrictMode, useEffect, useState } from "react";
 import { createRoot } from "react-dom/client";
 import { Agents } from "./Agents";
 import { Dictations } from "./Dictations";
-import { completeSignIn, signedIn, signIn } from "./auth";
+import { completeSignIn, maySignInQuietly, signedIn, signIn } from "./auth";
 import { Loading } from "./Frame";
 import { Home } from "./Home";
 import { useT } from "./i18n";
@@ -27,21 +27,26 @@ function Callback() {
   );
 }
 
-function App() {
+function Welcome() {
   const { t } = useT();
+  const [quiet] = useState(maySignInQuietly);
+  useEffect(() => { if (quiet && maySignInQuietly()) signIn(undefined, true); }, [quiet]);
+  if (quiet) return <div className="center"><p className="t2">{t("signing_in")}</p></div>;
+  return (
+    <div className="center">
+      <Logo />
+      <h1>{t("welcome")}</h1>
+      <button className="btn btn-primary btn-lg" onClick={() => signIn()}>{t("sign_in")}</button>
+    </div>
+  );
+}
+
+function App() {
   const path = usePath();
   const shared = path.match(/^\/s\/([\w-]+)/);
   if (shared) return <SharedPage token={shared[1]!} />;
   if (path.startsWith("/callback")) return <Callback />;
-  if (!signedIn()) {
-    return (
-      <div className="center">
-        <Logo />
-        <h1>{t("welcome")}</h1>
-        <button className="btn btn-primary btn-lg" onClick={() => signIn()}>{t("sign_in")}</button>
-      </div>
-    );
-  }
+  if (!signedIn()) return <Welcome />;
   if (path.startsWith("/agents")) return <Agents />;
   if (path.startsWith("/dictations")) return <Dictations />;
   if (path.startsWith("/settings")) return <Settings />;

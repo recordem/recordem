@@ -1,7 +1,8 @@
 // Addresses, and the code the page shows. The code is the same in every language.
 export const SITE = "https://recordem.dev";
 export const GITHUB = "https://github.com/recordem/recordem";
-export const DOWNLOAD = `${GITHUB}/releases/latest`;
+/** The newest .dmg itself, under a fixed name (recorder-release.yml): nobody has to find their way around GitHub. */
+export const DOWNLOAD = `${GITHUB}/releases/latest/download/Recordem.dmg`;
 export const DOCS = `${GITHUB}#readme`;
 export const LICENSES = `${GITHUB}/blob/main/LICENSING.md`;
 export const APP = "https://app.recordem.dev";
