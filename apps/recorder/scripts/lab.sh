@@ -20,5 +20,6 @@ allow Microphone dev.recordem.recorder.dev 0; allow AudioCapture dev.recordem.re
 sudo xattr -dr com.apple.quarantine "/Applications/Google Chrome.app"
 pkill tccd 2>/dev/null || true; pkill -x UserNotificationCenter || true; pkill -9 -x CoreServicesUIAgent || true   # questions still on the screen
 pkill -f lab.mjs || true; pkill -x recordem-desktop || true; pkill -f recordem-lab/chrome || true   # an earlier run
+osascript -e 'quit app "Google Chrome"' 2>/dev/null || true   # with two of them open, who is in the call is looked for in the wrong one
 sleep 2
 exec node lab.mjs "$@"

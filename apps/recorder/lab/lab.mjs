@@ -62,8 +62,7 @@ if (scenario.mic && !scenario.prompt) {
   openChrome();
   await ready;
 }
-const engine = spawn(ENGINE, { stdio: ["pipe", "pipe", openSync(`${TMP}/engine.log`, "w")] });
-let id = 0; const waiting = new Map(), hopes = [];
+let engine, id = 0; const waiting = new Map(), hopes = [];
 const ask = (cmd, params = {}) => new Promise((ok, no) => { waiting.set(++id, [ok, no]); engine.stdin.write(`${JSON.stringify({ id, cmd, params })}\n`); });
 const event = (name, test = () => true, seconds = 60) => new Promise((ok, no) => {
   const old = got.events.find((e) => e.event === name && test(e.payload));
@@ -71,19 +70,23 @@ const event = (name, test = () => true, seconds = 60) => new Promise((ok, no) =>
   const t = setTimeout(() => no(new Error(`no ${name} after ${seconds} s`)), seconds * 1000);
   hopes.push((e) => e.event === name && test(e.payload) && (clearTimeout(t), ok(e.payload), true));
 });
-createInterface({ input: engine.stdout }).on("line", (l) => {
+const heardFromEngine = (l) => {
   const m = JSON.parse(l);
   if (m.id) { const [ok, no] = waiting.get(m.id); waiting.delete(m.id); return m.ok ? ok(m.result) : no(new Error(m.error)); }
   got.events.push({ ...m, at: Date.now() });
   if (!["realtime-event", "model-download", "log", "upload-status"].includes(m.event)) log(m.event, JSON.stringify(m.payload).slice(0, 220));
   for (let i = hopes.length - 1; i >= 0; i--) if (hopes[i](m)) hopes.splice(i, 1);
-});
+};
+const init = () => {
+  engine = spawn(ENGINE, { stdio: ["pipe", "pipe", openSync(`${TMP}/engine.log`, "a")] });
+  createInterface({ input: engine.stdout }).on("line", heardFromEngine);
+  return ask("init", { apiUrl: "http://127.0.0.1:8444", dataDir: DATA, languages: "en", live: process.env.LIVE !== "0", selfName: "Bruno Lima" });
+};
 
 const failed = [];
 const check = (name, ok, detail) => { console.log(`${ok ? "✓" : "✗"} ${name}`, ok && !detail ? "" : detail ?? ""); if (!ok) failed.push(name); };
 try {
-  const init = await ask("init", { apiUrl: "http://127.0.0.1:8444", dataDir: DATA, languages: "en", live: process.env.LIVE !== "0", selfName: "Bruno Lima" });
-  if (!init.modelsReady) { log("downloading the models (once)"); await ask("downloadModels"); await event("model-download", (p) => p.ready || p.error, 1200); }
+  if (!(await init()).modelsReady) { log("downloading the models (once)"); await ask("downloadModels"); await event("model-download", (p) => p.ready || p.error, 1200); }
   for (const p of await ask("permissions")) log("permission", p.permission, p.status);
 
   // Another app asks macOS for Chrome, and nobody answers: until then macOS answers no one about Chrome, not even who may.
@@ -107,13 +110,20 @@ try {
   const recording = crypto.randomUUID();
   const claims = Buffer.from(JSON.stringify({ recording, exp: Math.floor(Date.now() / 1000) + 7200 })).toString("base64url");
   await ask("startRecording", { windowId: window.id, uploadToken: `x.${claims}.x` });
-  await event("recording-ended", undefined, 240);
+  if (scenario.crash) {
+    // Dies without a goodbye this many seconds into the recording, and is opened again: what it had is sent all the same.
+    await new Promise((r) => setTimeout(r, scenario.crash * 1000));
+    engine.kill("SIGKILL");
+    log("engine: killed");
+    await init();
+  } else await event("recording-ended", undefined, 240);
   await event("upload-status", (p) => p.status === "done" || p.status === "failed", 600);
 
   const t = got.transcript, words = (s) => s.toLowerCase().match(/[a-z']+/g) ?? [];
   const names = new Map((t?.speakers ?? []).map((s) => [s.label, s.name]));
   for (const s of t?.segments ?? []) log(`  ${names.get(s.speaker) ?? s.speaker}: ${s.text}`);
   const heard = new Set(words((t?.segments ?? []).map((s) => s.text).join(" ")));
+  if (scenario.crash) scenario.lines.length = scenario.whole;   // said before it died
   const all = scenario.lines.flatMap((l) => words(l.text));
   const share = all.filter((w) => heard.has(w)).length / all.length;
   check("hears what was said", share > 0.85, `${Math.round(share * 100)}% of the words`);

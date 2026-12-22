@@ -17,6 +17,7 @@ const STEP: usize = RATE * 3 / 10;    // look for a finished turn every 300 ms o
 const SILENCE: usize = RATE * 45 / 100; // quiet needed after the turn's (padded) end
 const MAX_WAIT: usize = 20 * RATE;    // someone talking for this long gets transcribed mid-turn
 const IDLE_KEEP: usize = RATE / 2;    // with no speech, the buffer keeps only its tail (a turn may be starting)
+const TAIL: usize = RATE * 3 / 2;     // what is looked at while someone goes on talking
 const SEND_EVERY: Duration = Duration::from_secs(2);
 
 /// 100 ms of each channel, as the capture produces it.
@@ -33,12 +34,32 @@ struct Channel {
     at: usize,
     engine: Box<dyn crate::asr::Engine>,
     lang: Option<String>,
+    /// Someone was still talking at the end of `buf` the last time.
+    talking: bool,
 }
 
 impl Channel {
+    fn new(name: &'static str, speaker: Option<String>, engine: Box<dyn crate::asr::Engine>) -> Channel {
+        Channel { name, speaker, buf: vec![], at: 0, engine, lang: None, talking: false }
+    }
+
+    /// Whether someone who was talking still is, by the last moments alone: the whole buffer has nothing new to say.
+    fn goes_on(&self, vad: &mut whisper_rs::WhisperVadContext) -> anyhow::Result<bool> {
+        if !self.talking || self.buf.len() >= MAX_WAIT || self.buf.len() <= TAIL {
+            return Ok(false);
+        }
+        let turns = crate::transcribe::speech_in(vad, &self.buf[self.buf.len() - TAIL..])?;
+        Ok(turns.last().is_some_and(|t| t.1 + SILENCE > TAIL))
+    }
+
     /// Transcribes the turns that are over (or everything, after MAX_WAIT) and drops their audio.
     fn step(&mut self, vad: &mut whisper_rs::WhisperVadContext, langs: &[String], vocabulary: &str) -> anyhow::Result<Vec<Segment>> {
-        let turns = crate::transcribe::speech_in(vad, &self.buf)?;
+        if self.goes_on(vad)? {
+            return Ok(vec![]);
+        }
+        // Muted, or nobody playing anything: only zeros, and no need to look for a voice in them.
+        let turns = if self.buf.iter().all(|s| *s == 0.0) { vec![] } else { crate::transcribe::speech_in(vad, &self.buf)? };
+        self.talking = turns.last().is_some_and(|t| t.1 + SILENCE > self.buf.len());
         if turns.is_empty() {
             let cut = self.buf.len().saturating_sub(IDLE_KEEP);
             self.drop_to(cut);
@@ -76,8 +97,8 @@ pub fn transcribe(frames: mpsc::Receiver<Frame>, out: tokio::sync::mpsc::Unbound
     // Half the cores: the call itself (video, the browser) runs on this Mac too.
     let threads = std::thread::available_parallelism().map(|n| n.get() / 2).unwrap_or(4).clamp(2, 4);
     let mut vad = crate::transcribe::vad()?;
-    let mut mic = Channel { name: "mic", speaker: Some("mic".into()), buf: vec![], at: 0, engine: crate::asr::open(engine, threads)?, lang: None };
-    let mut system = Channel { name: "system", speaker: None, buf: vec![], at: 0, engine: crate::asr::open(engine, threads)?, lang: None };
+    let mut mic = Channel::new("mic", Some("mic".into()), crate::asr::open(engine, threads)?);
+    let mut system = Channel::new("system", None, crate::asr::open(engine, threads)?);
     let mut fresh = 0usize;
     while let Ok(f) = frames.recv() {
         fresh += f.mic.len();

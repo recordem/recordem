@@ -130,6 +130,8 @@ impl Engine for Whisper {
         p.set_suppress_nst(true);
         p.set_no_context(true);
         p.set_no_speech_thold(0.6);
+        // Always the whole 30 s window: with one the size of the turn (`audio_ctx`) it takes a third of the time, but on real
+        // calls in Portuguese it repeated sentences and made others up.
         if !prompt.is_empty() {
             p.set_initial_prompt(&prompt);
         }

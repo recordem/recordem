@@ -11,6 +11,22 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use whisper_rs::{WhisperVadContext, WhisperVadContextParams, WhisperVadParams};
 
+const RATE: usize = crate::capture::RATE as usize;
+/// Turns closer than this are one, up to MAX_CHUNK.
+const MERGE_GAP: usize = RATE;
+/// Whisper's window is 30 s.
+const MAX_CHUNK: usize = 25 * RATE;
+
+/// Whether the turn (a, b) goes on the one before it, (from, to).
+fn joins((from, to): (usize, usize), (a, b): (usize, usize)) -> bool {
+    a <= to + MERGE_GAP && b - from <= MAX_CHUNK
+}
+
+/// A single turn longer than a window still has to fit one: cut into pieces that do.
+fn pieces(a: usize, b: usize) -> impl Iterator<Item = (usize, usize)> {
+    (a..b).step_by(MAX_CHUNK).map(move |x| (x, (x + MAX_CHUNK).min(b)))
+}
+
 /// Speech in a channel as sample ranges: Silero VAD, then turns closer than MERGE_GAP joined up to MAX_CHUNK.
 /// (whisper.cpp's own VAD option returns timestamps with the silence removed, which loses where a turn was.)
 fn speech(audio: &[f32]) -> anyhow::Result<Vec<(usize, usize)>> {
@@ -24,10 +40,7 @@ pub(crate) fn vad() -> anyhow::Result<WhisperVadContext> {
 
 /// `speech` with a VAD context the caller keeps (the live transcript runs it every second).
 pub(crate) fn speech_in(ctx: &mut WhisperVadContext, audio: &[f32]) -> anyhow::Result<Vec<(usize, usize)>> {
-    const RATE: usize = crate::capture::RATE as usize;
-    const MERGE_GAP: usize = RATE;          // 1 s
-    const MAX_CHUNK: usize = 25 * RATE;     // whisper's window is 30 s
-    const PAD: usize = RATE / 5;            // 200 ms around each turn
+    const PAD: usize = RATE / 5; // 200 ms around each turn
     let mut v = WhisperVadParams::new();
     v.set_threshold(0.5);
     v.set_min_silence_duration(300);
@@ -42,12 +55,11 @@ pub(crate) fn speech_in(ctx: &mut WhisperVadContext, audio: &[f32]) -> anyhow::R
             continue;
         }
         match out.last_mut() {
-            Some(last) if a <= last.1 + MERGE_GAP && b - last.0 <= MAX_CHUNK => last.1 = b.max(last.1),
+            Some(last) if joins(*last, (a, b)) => last.1 = b.max(last.1),
             _ => out.push((a, b)),
         }
     }
-    // A single turn longer than a window still has to fit one: cut it.
-    Ok(out.into_iter().flat_map(|(a, b)| (a..b).step_by(MAX_CHUNK).map(move |x| (x, (x + MAX_CHUNK).min(b)))).collect())
+    Ok(out.into_iter().flat_map(|(a, b)| pieces(a, b)).collect())
 }
 
 /// The system channel's turns by voice: (start, end, speaker), speakers numbered from 0 by first appearance. Turns of one
@@ -55,10 +67,7 @@ pub(crate) fn speech_in(ctx: &mut WhisperVadContext, audio: &[f32]) -> anyhow::R
 /// voice (it would put their words in this line). None when diarization finds no one, or fails: then VAD, no voices.
 /// `found`: what diarize.rs found during the call; diarized here only without it.
 fn voices(audio: &[f32], found: Option<Vec<SpeakerSegment>>, progress: &Arc<AtomicU32>, base: f32, weight: f32) -> Option<Vec<(usize, usize, usize)>> {
-    const RATE: usize = crate::capture::RATE as usize;
-    const MERGE_GAP: usize = RATE;          // 1 s
-    const MAX_CHUNK: usize = 25 * RATE;     // whisper's window is 30 s
-    const PAD: usize = RATE * 15 / 100;     // 150 ms
+    const PAD: usize = RATE * 15 / 100; // 150 ms
     let on_progress = |f: f32| progress.store(((base + weight * f) * 1000.0) as u32, Ordering::Relaxed);
     let mut segs: Vec<SpeakerSegment> = match found {
         Some(segs) if !segs.is_empty() => segs,
@@ -96,7 +105,7 @@ fn voices(audio: &[f32], found: Option<Vec<SpeakerSegment>>, progress: &Arc<Atom
             continue;
         }
         match turns.last_mut() {
-            Some(last) if last.2 == k && a <= last.1 + MERGE_GAP && b - last.0 <= MAX_CHUNK => last.1 = b.max(last.1),
+            Some(last) if last.2 == k && joins((last.0, last.1), (a, b)) => last.1 = b.max(last.1),
             _ => turns.push((a, b, k)),
         }
     }
@@ -106,14 +115,12 @@ fn voices(audio: &[f32], found: Option<Vec<SpeakerSegment>>, progress: &Arc<Atom
         let ceil = turns[i + 1..].iter().find(|t| t.2 != k).map_or(audio.len(), |t| t.0.max(b));
         (a.saturating_sub(PAD).max(floor), (b + PAD).min(ceil), k)
     }).collect();
-    // A single turn longer than a window still has to fit one: cut it.
-    Some(padded.into_iter().flat_map(|(a, b, k)| (a..b).step_by(MAX_CHUNK).map(move |x| (x, (x + MAX_CHUNK).min(b), k))).collect())
+    Some(padded.into_iter().flat_map(|(a, b, k)| pieces(a, b).map(move |(a, b)| (a, b, k))).collect())
 }
 
 /// `turns`: (start, end, speaker label) in samples. `progress` is in thousandths of the whole job; this channel covers
 /// [base, base + weight).
 fn channel(engine: &mut dyn Engine, audio: &[f32], turns: Vec<(usize, usize, Option<String>)>, langs: &[String], vocabulary: &str, name: &str, progress: &Arc<AtomicU32>, base: f32, weight: f32) -> anyhow::Result<Vec<Segment>> {
-    const RATE: usize = crate::capture::RATE as usize;
     let total: usize = turns.iter().map(|(a, b, _)| b - a).sum::<usize>().max(1);
     let mut out = vec![];
     // The language each voice spoke last: a short turn keeps it (people don't switch on "ok").
@@ -136,7 +143,6 @@ fn channel(engine: &mut dyn Engine, audio: &[f32], turns: Vec<(usize, usize, Opt
 /// One turn through the engine, in `lang`. `at` is where the turn starts in the channel, in samples: the segments'
 /// times are from the start of the recording.
 pub(crate) fn turn(engine: &mut dyn Engine, audio: &[f32], at: usize, lang: &str, vocabulary: &str, name: &str, speaker: Option<&str>) -> anyhow::Result<Vec<Segment>> {
-    const RATE: usize = crate::capture::RATE as usize;
     let offset_ms = (at * 1000 / RATE) as u64;
     Ok(engine
         .transcribe(audio, lang, vocabulary)?

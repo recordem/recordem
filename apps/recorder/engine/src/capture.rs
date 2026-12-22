@@ -28,16 +28,18 @@ pub fn files(dir: &Path) -> Files {
     Files { mic: dir.join("mic.wav"), system: dir.join("system.wav"), mic_hq: dir.join("mic_hq.wav") }
 }
 
-fn writer(p: &Path) -> anyhow::Result<hound::WavWriter<std::io::BufWriter<std::fs::File>>> {
+type Writer = hound::WavWriter<std::io::BufWriter<std::fs::File>>;
+
+fn writer(p: &Path) -> anyhow::Result<Writer> {
     writer_at(p, RATE)
 }
 
-fn writer_at(p: &Path, rate: u32) -> anyhow::Result<hound::WavWriter<std::io::BufWriter<std::fs::File>>> {
+fn writer_at(p: &Path, rate: u32) -> anyhow::Result<Writer> {
     let spec = hound::WavSpec { channels: 1, sample_rate: rate, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
     Ok(hound::WavWriter::create(p, spec)?)
 }
 
-fn write(w: &mut hound::WavWriter<std::io::BufWriter<std::fs::File>>, samples: &[f32]) -> anyhow::Result<()> {
+fn write(w: &mut Writer, samples: &[f32]) -> anyhow::Result<()> {
     for s in samples {
         w.write_sample((s.clamp(-1.0, 1.0) * i16::MAX as f32) as i16)?;
     }
@@ -92,6 +94,7 @@ pub async fn record(dir: &Path, mic_device: Option<String>, voice_hq: bool, stop
     // same one is our own doing, not the person's.
     let mut opened_on = anlg_audio_device::default_input_device_name();
     let mut tick = tokio::time::interval(Duration::from_millis(500));
+    let mut saved = Instant::now();
     let (mut zeros, mut retries, mut retry_at) = (Duration::ZERO, 0u32, None::<Instant>);
     let mut deaf = Deaf::default();
     let (mut peak_mic, mut peak_sys) = (0f32, 0f32);
@@ -169,6 +172,12 @@ pub async fn record(dir: &Path, mic_device: Option<String>, voice_hq: bool, stop
                 _ => hq = None,
             },
             _ = tick.tick() => {
+                if saved.elapsed() >= SAVE_EVERY {
+                    saved = Instant::now();
+                    for w in [Some(&mut mic), Some(&mut system), hq_file.as_mut()].into_iter().flatten() {
+                        w.flush()?;
+                    }
+                }
                 let switched = switches.try_iter().any(|s| matches!(s, DeviceSwitch::DefaultInputChanged))
                     && anlg_audio_device::default_input_device_name() != opened_on;
                 let dead = zeros >= DEAD_MIC && retry_at.is_none_or(|t| Instant::now() >= t) && retries < 4;
@@ -202,6 +211,16 @@ pub async fn record(dir: &Path, mic_device: Option<String>, voice_hq: bool, stop
         w.finalize()?;
     }
     Ok((peak_mic, peak_sys))
+}
+
+/// How often the files are made whole on the disk: what a crash, or the battery running out, can take from a recording.
+pub const SAVE_EVERY: Duration = Duration::from_secs(5);
+
+/// How much of a recording is in its files (0 when they can't be read).
+pub fn length(dir: &Path) -> Duration {
+    let f = files(dir);
+    let seconds = |p: &Path| hound::WavReader::open(p).map_or(0.0, |r| r.duration() as f64 / r.spec().sample_rate as f64);
+    Duration::from_secs_f64(seconds(&f.mic).max(seconds(&f.system)))
 }
 
 /// Whether the capture of the system audio went deaf to the call: macOS's tap can stop hearing the browser and go on
@@ -258,65 +277,72 @@ pub fn call_m4a(dir: &Path) -> anyhow::Result<PathBuf> {
         return Ok(out);
     }
     let f = files(dir);
-    let sys = read(&f.system)?;
-    let hq = if f.mic_hq.exists() && std::fs::metadata(&f.mic_hq)?.len() > 44 { Some(read(&f.mic_hq)?) } else { None };
-    let mix_path = dir.join("mix.wav");
-    let (rate, bitrate) = match &hq {
-        Some(mic) => {
-            const K: usize = (HQ_RATE / RATE) as usize;
-            // Linear interpolation is enough: the other side carries nothing above 8 kHz anyway.
-            let up = |i: usize| -> f32 {
-                let (j, frac) = (i / K, (i % K) as f32 / K as f32);
-                let a = sys.get(j).copied().unwrap_or(0.0);
-                let b = sys.get(j + 1).copied().unwrap_or(a);
-                a + (b - a) * frac
-            };
-            let mut w = writer_at(&mix_path, HQ_RATE)?;
-            let n = mic.len().max(sys.len() * K);
-            let mixed: Vec<f32> = (0..n).map(|i| mic.get(i).copied().unwrap_or(0.0) + up(i)).collect();
-            write(&mut w, &mixed)?;
-            w.finalize()?;
-            ("aac@48000", "64000")
-        }
-        None => {
-            let mic = read(&f.mic)?;
-            let mut w = writer(&mix_path)?;
-            let mixed: Vec<f32> = (0..mic.len().max(sys.len()))
-                .map(|i| mic.get(i).copied().unwrap_or(0.0) + sys.get(i).copied().unwrap_or(0.0))
-                .collect();
-            write(&mut w, &mixed)?;
-            w.finalize()?;
-            ("aac", "32000")
-        }
-    };
-    let st = std::process::Command::new("/usr/bin/afconvert")
-        .args(["-f", "m4af", "-d", rate, "-b", bitrate])
-        .arg(&mix_path)
-        .arg(&out)
-        .status()?;
-    let _ = std::fs::remove_file(&mix_path);
-    anyhow::ensure!(st.success(), "afconvert failed ({st})");
+    let hq = has_audio(&f.mic_hq);
+    let (mic, rate, format, bitrate) = if hq { (&f.mic_hq, HQ_RATE, "aac@48000", "64000") } else { (&f.mic, RATE, "aac", "32000") };
+    let mix = dir.join("mix.wav");
+    // Sample by sample: an hour at 48 kHz doesn't fit well in memory.
+    let mut w = writer_at(&mix, rate)?;
+    for s in mixed(samples(mic)?, samples(&f.system)?, (rate / RATE) as usize) {
+        write(&mut w, &[s])?;
+    }
+    w.finalize()?;
+    let made = aac(&mix, &out, format, bitrate);
+    let _ = std::fs::remove_file(&mix);
+    made?;
     Ok(out)
 }
 
 /// The high-quality voice track (mic_hq.wav) as AAC at 48 kHz, 80 kbps (.m4a, ~38 MB per hour of speech): PESQ 4.53–4.56
 /// against 4.61 at 128 kbps, which cost half as much again. None when this recording has none. Made once.
 pub fn voice_m4a(dir: &Path) -> anyhow::Result<Option<PathBuf>> {
-    let out = dir.join("voice.m4a");
-    if out.exists() {
-        return Ok(Some(out));
+    let (src, out) = (files(dir).mic_hq, dir.join("voice.m4a"));
+    if !out.exists() {
+        if !has_audio(&src) {
+            return Ok(None);
+        }
+        aac(&src, &out, "aac@48000", "80000")?;
     }
-    let src = files(dir).mic_hq;
-    if !src.exists() || std::fs::metadata(&src)?.len() <= 44 {
-        return Ok(None);
-    }
-    let st = std::process::Command::new("/usr/bin/afconvert")
-        .args(["-f", "m4af", "-d", "aac@48000", "-b", "80000"])
-        .arg(&src)
-        .arg(&out)
-        .status()?;
-    anyhow::ensure!(st.success(), "afconvert failed ({st})");
     Ok(Some(out))
+}
+
+/// More than a WAV's header.
+fn has_audio(p: &Path) -> bool {
+    std::fs::metadata(p).is_ok_and(|m| m.len() > 44)
+}
+
+/// A WAV as AAC (.m4a), by macOS's own encoder. `out` is there only once it is whole: cut short, it is made again.
+fn aac(src: &Path, out: &Path, format: &str, bitrate: &str) -> anyhow::Result<()> {
+    let part = out.with_extension("part");
+    let st = std::process::Command::new("/usr/bin/afconvert").args(["-f", "m4af", "-d", format, "-b", bitrate]).arg(src).arg(&part).status()?;
+    anyhow::ensure!(st.success(), "afconvert failed ({st})");
+    std::fs::rename(part, out)?;
+    Ok(())
+}
+
+/// A 16-bit WAV's samples, read as they are asked for; one that can't be read ends it.
+fn samples(p: &Path) -> anyhow::Result<impl Iterator<Item = f32>> {
+    Ok(hound::WavReader::open(p)?.into_samples::<i16>().map_while(Result::ok).map(|s| s as f32 / i16::MAX as f32))
+}
+
+/// Both sides added up, as long as the longer one. `times`: how many of the mic's samples each one of the other side lasts;
+/// between two of them a straight line is enough, it carries nothing above 8 kHz anyway.
+fn mixed(mut mic: impl Iterator<Item = f32>, system: impl Iterator<Item = f32>, times: usize) -> impl Iterator<Item = f32> {
+    let mut system = system.fuse().peekable();
+    let (mut step, mut from) = (0, None);
+    let mut other = move || {
+        if step == 0 {
+            from = system.next();
+        }
+        let a: f32 = from?;
+        let b = system.peek().copied().unwrap_or(a);
+        let s = a + (b - a) * step as f32 / times as f32;
+        step = (step + 1) % times;
+        Some(s)
+    };
+    std::iter::from_fn(move || match (mic.next(), other()) {
+        (None, None) => None,
+        (a, b) => Some(a.unwrap_or(0.0) + b.unwrap_or(0.0)),
+    })
 }
 
 pub fn mics() -> Vec<String> {
@@ -330,6 +356,28 @@ mod tests {
     /// Seconds until the capture is opened again, from `d`, with nothing but zeros.
     fn wait(d: &mut Deaf, speaking: bool) -> u32 {
         (1..10_000).find(|_| d.frame(Duration::from_millis(100), false, speaking)).unwrap() / 10
+    }
+
+    #[test]
+    fn both_sides_are_mixed_to_the_end_of_the_longer() {
+        let mix = |mic: &[f32], system: &[f32], times| mixed(mic.to_vec().into_iter(), system.to_vec().into_iter(), times).collect::<Vec<_>>();
+        assert_eq!(mix(&[1.0, 1.0, 1.0], &[2.0], 1), [3.0, 1.0, 1.0]);
+        assert_eq!(mix(&[1.0], &[0.0, 4.0], 2), [1.0, 2.0, 4.0, 4.0]);
+    }
+
+    /// What is on the disk between two saves is a whole file: the app may die at any moment.
+    #[test]
+    fn a_recording_cut_short_is_read_up_to_the_last_save() {
+        let dir = std::env::temp_dir().join(format!("recordem-cut-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut w = writer(&files(&dir).system).unwrap();
+        write(&mut w, &vec![0.5; 3 * RATE as usize]).unwrap();
+        w.flush().unwrap();
+        write(&mut w, &vec![0.5; RATE as usize]).unwrap();
+        std::mem::forget(w); // no goodbye
+        assert_eq!(length(&dir), Duration::from_secs(3));
+        assert_eq!(read(&files(&dir).system).unwrap().len(), 3 * RATE as usize);
+        let _ = std::fs::remove_dir_all(dir);
     }
 
     #[test]

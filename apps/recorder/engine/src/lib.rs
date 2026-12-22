@@ -9,6 +9,7 @@ pub mod api;
 mod apptexts;
 pub mod asr;
 pub mod bench;
+mod calls;
 mod callurl;
 pub mod capture;
 pub mod config;
@@ -19,93 +20,27 @@ mod dumps;
 mod live;
 pub mod models;
 mod mute;
+mod outbox;
 mod participants;
 pub mod permissions;
 mod profiles;
+mod store;
 mod transcribe;
 mod vbx;
 
-use recordem_desktop::{Event, Pending, PermissionItem, Ready, Settings, Silent, StartRecording, UploadStatus, Window};
-use serde::{Deserialize, Serialize};
+use recordem_desktop::{Event, PermissionItem, Ready, Settings, Silent, StartRecording, Window};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+use store::{Call, Meta, try_update_meta, update_meta, write_json};
 use tokio_util::sync::CancellationToken;
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 
-/// Apps whose mic use means "probably a call": browsers (Meet, Teams and Zoom on the web) and the native clients.
-const MEETING_APPS: &[(&str, Option<&str>)] = &[
-    ("us.zoom.xos", Some("zoom")),
-    ("com.microsoft.teams2", Some("microsoft_teams")),
-    ("com.microsoft.teams", Some("microsoft_teams")),
-    ("com.cisco.webexmeetingsapp", Some("webex")),
-    ("com.google.Chrome", None),
-    ("com.apple.Safari", None),
-    ("company.thebrowser.Browser", None),
-    ("com.microsoft.edgemac", None),
-    ("com.brave.Browser", None),
-    ("org.mozilla.firefox", None),
-];
-
 /// After the call app lets go of the mic, wait this long before stopping (a reconnect or device switch is not the end).
 const STOP_GRACE_SECS: u64 = 45;
-
-/// The call as meta.json keeps it (the recorder app's format since 0.1, so its unsent recordings still read).
-#[derive(Debug, Clone, Default, Serialize, Deserialize)]
-struct Call {
-    app_id: Option<String>,
-    app_name: Option<String>,
-    app: Option<String>, // google_meet | zoom | microsoft_teams | … for the API
-    title: Option<String>,
-    url: Option<String>,
-}
-
-impl Call {
-    fn of(w: &Window) -> Call {
-        Call { app_id: w.app_id.clone(), app_name: w.app_name.clone(), app: w.platform.clone(), title: w.title.clone(), url: w.url.clone() }
-    }
-
-    fn window(&self, id: &str) -> Window {
-        Window { id: id.into(), title: self.title.clone(), url: self.url.clone(), platform: self.app.clone(), app_id: self.app_id.clone(), app_name: self.app_name.clone() }
-    }
-}
-
-/// What a recording knows before it has a transcript; saved as meta.json next to the audio.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-struct Meta {
-    id: String,
-    /// Kept from recordings the app made before the engine: the meeting it picked.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    meeting_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    title: Option<String>,
-    call: Call,
-    started_at: String,
-    ended_at: Option<String>,
-    language: String, // the languages its turns may be in ("pt,en")
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    window_id: Option<String>,
-    /// The token it is sent with; a fresh one replaces it (`set_upload_token`).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    upload_token: Option<String>,
-    /// The server that gave it: it is sent nowhere else.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    token_server: Option<String>,
-    /// Who was signed in to the host when it started (Settings::owner).
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    owner: Option<String>,
-    #[serde(default, skip_serializing_if = "serde_json::Value::is_null")]
-    metadata: serde_json::Value,
-}
-
-impl Meta {
-    fn pass(&self) -> api::Pass {
-        api::Pass { owner: self.owner.clone(), server: self.token_server.clone(), token: self.upload_token.clone() }
-    }
-}
 
 /// The recording going on.
 struct Rec {
@@ -152,83 +87,6 @@ fn now() -> String {
     chrono::Utc::now().to_rfc3339()
 }
 
-/// Whole or not at all: a crash in the middle of a write leaves the file that was there.
-fn write_json<T: Serialize>(p: &Path, v: &T) -> anyhow::Result<()> {
-    let part = p.with_extension("json.part");
-    std::fs::write(&part, serde_json::to_vec_pretty(v)?)?;
-    std::fs::rename(&part, p)?;
-    Ok(())
-}
-
-/// Changes a recording's meta.json. Its end and its token can arrive at the same time, from two threads: one change at
-/// a time, or one of them would be lost (and without its end, a recording is never sent).
-fn update_meta(dir: &Path, f: impl FnOnce(&mut Meta)) -> anyhow::Result<Meta> {
-    try_update_meta(dir, |m| {
-        f(m);
-        Ok(())
-    })
-}
-
-/// `update_meta`, with nothing changed when `f` refuses.
-fn try_update_meta(dir: &Path, f: impl FnOnce(&mut Meta) -> anyhow::Result<()>) -> anyhow::Result<Meta> {
-    static ONE: Mutex<()> = Mutex::new(());
-    let _one = ONE.lock().unwrap();
-    let path = dir.join("meta.json");
-    let mut meta: Meta = read_json(&path)?;
-    f(&mut meta)?;
-    write_json(&path, &meta)?;
-    Ok(meta)
-}
-
-fn read_json<T: for<'a> Deserialize<'a>>(p: &Path) -> anyhow::Result<T> {
-    Ok(serde_json::from_slice(&std::fs::read(p)?)?)
-}
-
-/// The languages a transcript came out in, most spoken first ("pt,en"), for the API's `language`.
-fn spoken(segments: &[api::Segment]) -> String {
-    let mut n: Vec<(String, usize)> = vec![];
-    for l in segments.iter().filter_map(|s| s.language.as_ref()) {
-        match n.iter_mut().find(|(x, _)| x == l) {
-            Some((_, c)) => *c += 1,
-            None => n.push((l.clone(), 1)),
-        }
-    }
-    n.sort_by(|a, b| b.1.cmp(&a.1));
-    n.into_iter().map(|(l, _)| l).collect::<Vec<_>>().join(",")
-}
-
-/// Apps that took a microphone since `before`, and apps that let theirs go.
-fn mic_changes(before: &[anlg_detect::InstalledApp], now: &[anlg_detect::InstalledApp]) -> (Vec<anlg_detect::InstalledApp>, Vec<anlg_detect::InstalledApp>) {
-    let had = |list: &[anlg_detect::InstalledApp], a: &anlg_detect::InstalledApp| list.iter().any(|b| b.id == a.id);
-    (now.iter().filter(|a| !had(before, a)).cloned().collect(), before.iter().filter(|a| !had(now, a)).cloned().collect())
-}
-
-/// Local time for a log line.
-fn stamp() -> String {
-    chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string()
-}
-
-fn meeting_app(id: &str) -> Option<Option<&'static str>> {
-    MEETING_APPS.iter().find(|(a, _)| *a == id).map(|(_, kind)| *kind)
-}
-
-/// Window title and platform from the Accessibility tree (needs that permission; without it we go by time only).
-fn inspect(app_id: &str) -> (Option<String>, Option<String>) {
-    for i in anlg_detect::inspect_meeting_accessibility() {
-        if i.app.id == app_id {
-            let platform = match i.platform {
-                anlg_detect::MeetingPlatform::GoogleMeet => Some("google_meet"),
-                anlg_detect::MeetingPlatform::Zoom => Some("zoom"),
-                anlg_detect::MeetingPlatform::MicrosoftTeams => Some("microsoft_teams"),
-                anlg_detect::MeetingPlatform::Webex => Some("webex"),
-                _ => None,
-            };
-            return (i.window_title, platform.map(String::from));
-        }
-    }
-    (None, None)
-}
-
 impl Engine {
     /// An engine that reports to `emit`. Nothing runs until `init`.
     pub fn new(emit: impl Fn(Event) + Send + Sync + 'static) -> Engine {
@@ -265,6 +123,7 @@ impl Engine {
             }
             self.watch_permissions();
         }
+        self.recover(); // before `pending` below: the host asks for the tokens they need
         let e = self.clone();
         self.0.rt.spawn(async move { e.resume().await });
         Ok(Ready { protocol: recordem_desktop::PROTOCOL, version: VERSION.into(), models_ready: models::ready(), pending: self.pending() })
@@ -285,154 +144,6 @@ impl Engine {
     /// A window for a recording with no call (in person, or "record now").
     pub fn prepare_desktop_audio_recording(&self) -> String {
         self.new_window(Window::default()).id
-    }
-
-    fn windows_of(&self, app_id: &str) -> Vec<Window> {
-        self.0.windows.lock().unwrap().values().filter(|w| w.app_id.as_deref() == Some(app_id)).cloned().collect()
-    }
-
-    fn close_window(&self, id: &str) {
-        self.0.tabs.lock().unwrap().remove(id);
-        if let Some(w) = self.0.windows.lock().unwrap().remove(id) {
-            self.emit(Event::MeetingClosed { window: w });
-        }
-    }
-
-    /// Every second, which apps hold a microphone, whichever it is. anlg_detect's Detector only looks while the *default*
-    /// input runs, so a call on AirPods or a webcam that isn't the default was never seen (2026-12-21). Lives as long as
-    /// the engine.
-    fn detect(&self) {
-        let e = self.clone();
-        std::thread::Builder::new()
-            .name("mic-watch".into())
-            .spawn(move || {
-                let mut before: Vec<anlg_detect::InstalledApp> = Vec::new();
-                // This engine records too: it is on the list while it does, by its path (or its app's bundle id).
-                let me = std::env::current_exe().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
-                loop {
-                    match anlg_detect::list_mic_using_apps() {
-                        Ok(mut now) => {
-                            now.retain(|a| a.id != me && !a.id.starts_with("dev.recordem."));
-                            let (started, stopped) = mic_changes(&before, &now);
-                            if !stopped.is_empty() {
-                                eprintln!("{} mic: let go by {:?}", stamp(), stopped.iter().map(|a| &a.id).collect::<Vec<_>>());
-                                e.on_detect(anlg_detect::DetectEvent::MicStopped(stopped));
-                            }
-                            if !started.is_empty() {
-                                eprintln!("{} mic: taken by {:?}", stamp(), started.iter().map(|a| &a.id).collect::<Vec<_>>());
-                                e.on_detect(anlg_detect::DetectEvent::MicStarted(started));
-                            }
-                            before = now;
-                        }
-                        Err(err) => eprintln!("{} mic: apps not listed: {err}", stamp()),
-                    }
-                    std::thread::sleep(Duration::from_secs(1));
-                }
-            })
-            .expect("mic-watch thread");
-    }
-
-    fn on_detect(&self, ev: anlg_detect::DetectEvent) {
-        match ev {
-            anlg_detect::DetectEvent::MicStarted(apps) => {
-                for a in apps {
-                    // The call app picked the mic up again: don't stop. Unless what it picked it up for is another call.
-                    let back = self.0.rec.lock().unwrap().as_mut().filter(|r| r.window.app_id.as_ref() == Some(&a.id) && !r.stop.is_cancelled()).and_then(|r| r.stop_timer.take().map(|t| (t, r.window.clone())));
-                    if let Some((timer, window)) = back {
-                        timer.cancel();
-                        let (e, app) = (self.clone(), a.clone());
-                        self.0.rt.spawn_blocking(move || e.another_call(app, window));
-                        continue;
-                    }
-                    let Some(kind) = meeting_app(&a.id) else { continue };
-                    if !self.windows_of(&a.id).is_empty() {
-                        continue;
-                    }
-                    let w = self.new_window(Window { app_id: Some(a.id.clone()), app_name: Some(a.name.clone()), platform: kind.map(String::from), ..Default::default() });
-                    let e = self.clone();
-                    self.0.rt.spawn_blocking(move || {
-                        let mut w = w;
-                        let (title, platform) = inspect(&a.id);
-                        w.title = title;
-                        w.platform = w.platform.or(platform);
-                        // In a browser, the meeting tab has the call's whole link (and sometimes its name). The window
-                        // may say only the call code while the tab says its name ("Meet - NEAL Standup"): the one with
-                        // a name wins.
-                        if kind.is_none() {
-                            let tabs = callurl::all(&a.id);
-                            e.0.tabs.lock().unwrap().insert(w.id.clone(), tabs.iter().map(|(u, _)| callurl::key(u)).collect());
-                            if let Some((url, tab)) = tabs.into_iter().next() {
-                                w.platform = w.platform.or_else(|| callurl::platform(&a.id, &url).filter(|p| !p.is_empty()));
-                                if w.title.as_deref().and_then(recordem_desktop::meeting_title).is_none() && !tab.is_empty() {
-                                    w.title = Some(tab);
-                                }
-                                w.url = Some(url);
-                            }
-                        }
-                        e.detected(w);
-                    });
-                }
-            }
-            anlg_detect::DetectEvent::MicStopped(apps) => {
-                for w in apps.iter().flat_map(|a| self.windows_of(&a.id)) {
-                    let mut rec = self.0.rec.lock().unwrap();
-                    match rec.as_mut() {
-                        Some(r) if r.window.id == w.id => {
-                            let timer = CancellationToken::new();
-                            r.stop_timer = Some(timer.clone());
-                            let (stop, e, id) = (r.stop.clone(), self.clone(), w.id.clone());
-                            self.0.rt.spawn(async move {
-                                tokio::select! {
-                                    _ = timer.cancelled() => {}
-                                    _ = tokio::time::sleep(Duration::from_secs(STOP_GRACE_SECS)) => {
-                                        stop.cancel();
-                                        e.close_window(&id);
-                                    }
-                                }
-                            });
-                        }
-                        _ => {
-                            drop(rec);
-                            self.close_window(&w.id);
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    /// A call to tell the host about, once it is known which.
-    fn detected(&self, w: Window) {
-        // Gone while it was looked at: nothing to say.
-        let mut windows = self.0.windows.lock().unwrap();
-        let Some(slot) = windows.get_mut(&w.id) else { return };
-        *slot = w.clone();
-        drop(windows);
-        // The recorded call's app let go of the mic and a call started in another one: that is the next call, not a
-        // reconnection, so the recording ends now instead of going on over it.
-        let over = self.0.rec.lock().unwrap().as_ref().filter(|r| w.platform.is_some() && r.stop_timer.is_some() && r.window.id != w.id).map(|r| r.window.id.clone());
-        if let Some(over) = over {
-            let _ = self.stop_recording(&over);
-        }
-        self.emit(Event::MeetingDetected { window: w });
-    }
-
-    /// The recorded call's browser took the mic again, seconds after letting go: the same call (a reconnection, another
-    /// headset), or the next one, when a tab has a call that wasn't there before. With the recorded call's own tab gone
-    /// its recording ends; with it still open nobody can tell for sure, so the recording goes on and the host asks.
-    fn another_call(&self, app: anlg_detect::InstalledApp, old: Window) {
-        let known = self.0.tabs.lock().unwrap().get(&old.id).cloned().unwrap_or_default();
-        let Some(was) = old.url.as_deref().map(callurl::key) else { return };
-        let tabs = callurl::all(&app.id);
-        let Some((url, tab)) = tabs.iter().find(|(u, _)| { let k = callurl::key(u); k != was && !known.contains(&k) }).cloned() else { return };
-        if !tabs.iter().any(|(u, _)| callurl::key(u) == was) {
-            let _ = self.stop_recording(&old.id);
-            self.close_window(&old.id);
-        }
-        let platform = callurl::platform(&app.id, &url).filter(|p| !p.is_empty());
-        let w = self.new_window(Window { app_id: Some(app.id), app_name: Some(app.name), title: Some(tab).filter(|t| !t.is_empty()), platform, url: Some(url), ..Default::default() });
-        self.0.tabs.lock().unwrap().insert(w.id.clone(), tabs.iter().map(|(u, _)| callurl::key(u)).collect());
-        self.detected(w);
     }
 
     // --- recording --------------------------------------------------------------------------------------------------
@@ -565,19 +276,22 @@ impl Engine {
                 let _ = sender.await;
             }
             e.0.finishing.lock().unwrap().retain(|(id, _)| *id != meta.id);
-            let warning = match &result {
-                Ok((m, s)) if *m < 0.001 && *s < 0.001 => Some("No sound was captured. Check the Microphone and System Audio Recording permissions in System Settings → Privacy & Security.".to_string()),
-                Ok((m, _)) if *m < 0.001 => Some("The microphone captured nothing. Check the Microphone permission.".to_string()),
-                Ok((_, s)) if *s < 0.001 => Some("The call's audio wasn't captured. Check the System Audio Recording permission.".to_string()),
-                _ => None,
-            };
             let silent = match &result {
                 Ok((m, s)) if *m < 0.001 && *s < 0.001 => Some(Silent::Both),
                 Ok((m, _)) if *m < 0.001 => Some(Silent::Microphone),
                 Ok((_, s)) if *s < 0.001 => Some(Silent::SystemAudio),
                 _ => None,
             };
-            let error = result.as_ref().err().map(|e| e.to_string());
+            let warning = silent.as_ref().map(|s| match s {
+                Silent::Both => "No sound was captured. Check the Microphone and System Audio Recording permissions in System Settings → Privacy & Security.",
+                Silent::Microphone => "The microphone captured nothing. Check the Microphone permission.",
+                Silent::SystemAudio => "The call's audio wasn't captured. Check the System Audio Recording permission.",
+            }).map(String::from);
+            // A capture that failed midway still leaves the call up to there, to be sent like any other.
+            let (warning, error) = match result.err().map(|e| e.to_string()) {
+                Some(m) if capture::length(&dir) >= Duration::from_secs(1) => (Some(format!("The recording stopped before the call did: {m}")), None),
+                error => (warning, error),
+            };
             e.emit(Event::RecordingEnded { window, recording_id: meta.id.clone(), warning, silent, error: error.clone() });
             match error {
                 None => e.process(dir).await,
@@ -708,209 +422,6 @@ impl Engine {
             })?;
         }
         Ok(())
-    }
-
-    // --- after a recording ------------------------------------------------------------------------------------------
-
-    fn status(&self, id: &str, status: UploadStatus, progress: Option<u32>, error: Option<String>) {
-        self.emit(Event::UploadStatus { recording_id: id.into(), status, progress, error });
-    }
-
-    /// Tells the server the recording failed for good (best effort: with no usable token, only the host knows).
-    async fn report(&self, dir: &Path, reason: &str, message: &str) {
-        let Ok(meta) = read_json::<Meta>(&dir.join("meta.json")) else { return };
-        let Ok(target) = meta.pass().target() else { return };
-        if let Err(e) = api::report_failure(&target, &meta.id, reason, message).await {
-            eprintln!("failure of {} not reported: {e}", meta.id);
-        }
-    }
-
-    /// Transcribe (unless already done) and send one recording directory. One at a time.
-    async fn process(&self, dir: PathBuf) {
-        let Some(id) = dir.file_name().map(|n| n.to_string_lossy().to_string()) else { return };
-        {
-            let mut busy = self.0.busy.lock().unwrap();
-            // Still winding down: `run` gets here itself once it's done.
-            if busy.contains(&id) || self.0.finishing.lock().unwrap().iter().any(|(f, _)| *f == id) {
-                return;
-            }
-            busy.push(id.clone());
-        }
-        let _turn = self.0.queue.lock().await;
-        loop {
-            let tried = self.process_one(&id, &dir).await;
-            let mut busy = self.0.busy.lock().unwrap();
-            // A token that came while this one was being worked on found it busy: it is used now, or nobody would.
-            if let Some(tried) = tried
-                && read_json::<Meta>(&dir.join("meta.json")).is_ok_and(|m| m.upload_token != tried && m.pass().target().is_ok())
-            {
-                continue;
-            }
-            busy.retain(|b| b != &id);
-            break;
-        }
-    }
-
-    /// The token it had, when it stopped to wait for a good one.
-    async fn process_one(&self, id: &str, dir: &Path) -> Option<Option<String>> {
-        if dir.join("sent").exists() {
-            return None;
-        }
-        let failed = |message: String| {
-            // Another engine was at it too (the app closed and opened again while its last one was finishing), and sent it.
-            if dir.join("sent").exists() {
-                self.status(id, UploadStatus::Done, Some(1000), None);
-            } else {
-                self.status(id, UploadStatus::Failed, None, Some(message));
-            }
-            None
-        };
-        let meta: Meta = match read_json(&dir.join("meta.json")) {
-            Ok(m) => m,
-            Err(e) => return failed(format!("unreadable recording: {e}")),
-        };
-        let tpath = dir.join("transcript.json");
-        let transcript: api::Transcript = match read_json(&tpath) {
-            Ok(t) => t,
-            Err(_) => {
-                let progress = Arc::new(AtomicU32::new(0));
-                self.status(id, UploadStatus::Transcribing, Some(0), None);
-                let ticker = {
-                    let (e, p, id) = (self.clone(), progress.clone(), id.to_string());
-                    self.0.rt.spawn(async move {
-                        loop {
-                            tokio::time::sleep(Duration::from_secs(1)).await;
-                            e.status(&id, UploadStatus::Transcribing, Some(p.load(Ordering::Relaxed)), None);
-                        }
-                    })
-                };
-                let (d, lang) = (dir.to_path_buf(), meta.language.clone());
-                let c = config::load();
-                let (vocabulary, engine) = (c.vocabulary, c.asr_final);
-                let model = format!("{} + silero vad + pyannote", asr::describe(&engine));
-                let p = progress.clone();
-                let segs = tokio::task::spawn_blocking(move || -> anyhow::Result<_> {
-                    let f = capture::files(&d);
-                    transcribe::run(&capture::read(&f.mic)?, &capture::read(&f.system)?, diarize::found(&d), &lang, &vocabulary, &engine, &p)
-                })
-                .await;
-                ticker.abort();
-                let mut segments = match segs.map_err(anyhow::Error::from).and_then(|r| r) {
-                    Ok(s) => s,
-                    Err(e) => {
-                        let m = format!("transcription failed: {e}");
-                        self.report(dir, "transcription_failed", &m).await;
-                        return failed(m);
-                    }
-                };
-                // Names for the lines, from who the call app showed speaking.
-                let speakers = participants::name_lines(&participants::read(dir), &mut segments);
-                let t = api::Transcript { ended_at: meta.ended_at.clone().unwrap_or_else(now), language: Some(spoken(&segments)), model: Some(model), segments, speakers };
-                if let Err(e) = write_json(&tpath, &t) {
-                    return failed(e.to_string());
-                }
-                t
-            }
-        };
-        let cfg = config::load();
-        // From the disk again: transcribing takes minutes, and the token often arrives meanwhile.
-        let pass = read_json(&dir.join("meta.json")).unwrap_or(meta).pass();
-        if let Err(held) = pass.target() {
-            self.status(id, UploadStatus::Waiting, None, Some(held.to_string()));
-            return Some(pass.token);
-        }
-        self.status(id, UploadStatus::Uploading, Some(1000), None);
-        // The text first (the part that matters), then the audio: the whole call, and your own voice in high quality,
-        // unless the person sends no audio (`send_audio`). All idempotent, so a retry resends everything. Each asks again
-        // whether it may go: uploading an hour of audio takes minutes, and someone else can have signed in meanwhile.
-        let sent = async {
-            api::deliver(&pass.target()?, id, &transcript).await?;
-            if cfg.send_audio {
-                let d = dir.to_path_buf();
-                let (mix, voice) = tokio::task::spawn_blocking(move || -> anyhow::Result<_> { Ok((capture::call_m4a(&d)?, capture::voice_m4a(&d)?)) }).await??;
-                api::upload_track(&pass.target()?, id, "mix", &mix).await?;
-                if let Some(v) = voice {
-                    api::upload_track(&pass.target()?, id, "mic_hq", &v).await?;
-                }
-            }
-            // The reader's broken snapshots, when allowed: a failure here doesn't hold the recording back.
-            if cfg.share_reader_dumps {
-                for (name, bytes) in dumps::all(dir) {
-                    if let Err(e) = api::put_reader_dump(&pass.target()?, id, &name, bytes).await {
-                        eprintln!("reader dump {name} not sent: {e}");
-                    }
-                }
-            }
-            anyhow::Ok(())
-        }
-        .await;
-        match sent {
-            Ok(()) => {
-                let _ = std::fs::write(dir.join("sent"), now());
-                if !cfg.keep_audio {
-                    let f = capture::files(dir);
-                    for p in [f.mic, f.system, f.mic_hq, dir.join("call.m4a"), dir.join("voice.m4a")] {
-                        let _ = std::fs::remove_file(p);
-                    }
-                }
-                self.status(id, UploadStatus::Done, Some(1000), None);
-            }
-            Err(e) if e.is::<api::Unauthorized>() || e.is::<api::Held>() => {
-                self.status(id, UploadStatus::Waiting, None, Some(e.to_string()));
-                return Some(pass.token);
-            }
-            Err(e) => self.status(id, UploadStatus::Failed, None, Some(format!("couldn't send it ({e}); it stays on this computer and is tried again at the next start"))),
-        }
-        None
-    }
-
-    /// Recordings not sent yet (no `sent` marker), oldest first; the one being recorded isn't one.
-    fn unsent(&self) -> Vec<PathBuf> {
-        let Ok(rd) = std::fs::read_dir(config::recordings_dir()) else { return vec![] };
-        let current = self.0.rec.lock().unwrap().as_ref().map(|r| r.id.clone());
-        let mut v: Vec<PathBuf> = rd
-            .filter_map(|e| e.ok().map(|e| e.path()))
-            .filter(|p| p.join("meta.json").exists() && !p.join("sent").exists())
-            .filter(|p| current.as_deref() != p.file_name().and_then(|n| n.to_str()))
-            .collect();
-        v.sort();
-        v
-    }
-
-    pub fn pending(&self) -> Vec<Pending> {
-        self.unsent()
-            .into_iter()
-            .filter_map(|d| read_json::<Meta>(&d.join("meta.json")).ok())
-            .map(|m| {
-                let mut metadata = m.metadata.clone();
-                // Recordings the app made before the engine: what it knew, for the host to create them on the server.
-                if metadata.is_null() && (m.meeting_id.is_some() || m.title.is_some()) {
-                    metadata = serde_json::json!({ "meeting_id": m.meeting_id, "title": m.title });
-                }
-                Pending {
-                    recording_id: m.id.clone(),
-                    window: m.call.window(m.window_id.as_deref().unwrap_or("")),
-                    started_at: m.started_at.clone(),
-                    ended_at: m.ended_at.clone(),
-                    owner: m.owner.clone(),
-                    needs_token: m.pass().target().is_err(),
-                    metadata,
-                }
-            })
-            .collect()
-    }
-
-    /// At `init`: finish whatever an earlier run left behind (quit mid-transcription, offline, …).
-    async fn resume(&self) {
-        for dir in self.unsent() {
-            let meta: Option<Meta> = read_json(&dir.join("meta.json")).ok();
-            // A recording without an end was cut short by a crash: its audio is still usable up to where it stopped,
-            // but hound leaves the header unfinished; skip it rather than send half a file silently.
-            if meta.as_ref().map(|m| m.ended_at.is_none()).unwrap_or(true) {
-                continue;
-            }
-            self.process(dir).await;
-        }
     }
 
     // --- dictation --------------------------------------------------------------------------------------------------
@@ -1070,17 +581,11 @@ impl Engine {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use recordem_desktop::UploadStatus;
+    use store::read_json;
 
     fn meta(id: &str) -> Meta {
         Meta { id: id.into(), meeting_id: None, title: None, call: Call::default(), started_at: now(), ended_at: None, language: "en".into(), window_id: None, upload_token: None, token_server: None, owner: None, metadata: serde_json::Value::Null }
-    }
-
-    #[test]
-    fn mic_changes_are_by_app() {
-        let app = |id: &str| anlg_detect::InstalledApp { id: id.into(), name: id.into() };
-        let ids = |l: Vec<anlg_detect::InstalledApp>| l.into_iter().map(|a| a.id).collect::<Vec<_>>();
-        let (started, stopped) = mic_changes(&[app("com.apple.Music"), app("com.google.Chrome")], &[app("com.google.Chrome"), app("us.zoom.xos")]);
-        assert_eq!((ids(started), ids(stopped)), (vec!["us.zoom.xos".to_string()], vec!["com.apple.Music".to_string()]));
     }
 
     #[test]
@@ -1096,6 +601,30 @@ mod tests {
             let m: Meta = read_json(&dir.join("meta.json")).unwrap();
             assert!(m.ended_at.is_some() && m.upload_token.is_some());
         }
+        let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// The app died in the middle of a call: at the next start what was recorded is there to be sent, and what another
+    /// engine is still recording is left alone.
+    #[tokio::test]
+    async fn a_recording_cut_short_by_a_crash_is_kept() {
+        let _turn = SETTINGS.lock().await;
+        let dir = std::env::temp_dir().join(format!("recordem-crash-{}", uuid::Uuid::new_v4()));
+        config::apply(&Settings { data_dir: Some(dir.to_string_lossy().into()), owner: Some(String::new()), ..Default::default() });
+        for (id, minutes) in [("cut", 10), ("going", 0)] {
+            let d = config::recordings_dir().join(id);
+            std::fs::create_dir_all(&d).unwrap();
+            write_json(&d.join("meta.json"), &Meta { started_at: "2026-12-21T10:00:00+00:00".into(), ..meta(id) }).unwrap();
+            let f = capture::files(&d);
+            for p in [&f.mic, &f.system] {
+                capture::write_wav(p, &vec![0.1; 90 * capture::RATE as usize]).unwrap();
+                std::fs::File::options().write(true).open(p).unwrap().set_modified(std::time::SystemTime::now() - Duration::from_secs(60 * minutes)).unwrap();
+            }
+        }
+        let e = Engine::new(|_| {});
+        assert_eq!(e.recover(), [config::recordings_dir().join("cut")]);
+        let end = |id: &str| read_json::<Meta>(&config::recordings_dir().join(id).join("meta.json")).unwrap().ended_at;
+        assert_eq!((end("cut").as_deref(), end("going")), (Some("2026-12-21T10:01:30+00:00"), None));
         let _ = std::fs::remove_dir_all(dir);
     }
 
