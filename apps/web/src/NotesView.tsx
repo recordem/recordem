@@ -28,6 +28,16 @@ export function NotesView({ t, notes: n, owner }: { t: Translator["t"]; notes: S
   );
 }
 
+/** Where the notes will be, while they are written. */
+export const NotesSoon = ({ t }: { t: Translator["t"] }) => (
+  <section className="notes" aria-hidden="true">
+    <h2>{t("summary")}</h2>
+    <div className="lines-soon"><span className="skeleton" /><span className="skeleton" /><span className="skeleton" /></div>
+    <h2>{t("actions")}</h2>
+    <div className="lines-soon"><span className="skeleton" /><span className="skeleton" /></div>
+  </section>
+);
+
 export const notesText = (t: Translator["t"], title: string, n: Shown, owner: Owner) =>
   [
     title, n.summary,

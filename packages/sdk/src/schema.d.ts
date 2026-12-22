@@ -250,7 +250,7 @@ export interface paths {
         get: operations["getShare"];
         /**
          * Share a recording's notes by link
-         * @description Only who recorded it, once its notes are ready. Anyone with the link reads the notes, and the transcript when asked for, without an account; never the audio. Called again, it keeps the same link and changes what it shows.
+         * @description Only who recorded it, once the call ended; until its notes are ready, the link says they are coming. Anyone with the link reads the notes, and the transcript when asked for, without an account; never the audio. Called again, it keeps the same link and changes what it shows.
          */
         put: operations["putShare"];
         post?: never;
@@ -2433,7 +2433,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description There are no notes yet */
+            /** @description The call is going on, or it has no notes */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -2705,6 +2705,15 @@ export interface operations {
             };
             /** @description No such link, or it was turned off */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description not_ready: the notes are being written; ask again in a while */
+            409: {
                 headers: {
                     [name: string]: unknown;
                 };

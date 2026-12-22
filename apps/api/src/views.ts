@@ -1,5 +1,5 @@
 // Rows → the contract's shapes.
-import type { meetings, notes, recordings, Segment, SpeakerName, tracks, transcripts } from "@recordem/db";
+import { said, type meetings, type notes, type recordings, type SpeakerName, type tracks, type transcripts } from "@recordem/db";
 
 type Row<T extends { $inferSelect: unknown }> = T["$inferSelect"];
 const iso = (d: Date | null) => d?.toISOString() ?? null;
@@ -24,19 +24,8 @@ export const recordingView = (r: Row<typeof recordings>, ts: Row<typeof tracks>[
 /** What a backend needs to find its own record when one of its recordings changes state (webhooks). */
 export const recordingRefs = (r: Row<typeof recordings>) => ({ ref: r.ref, metadata: r.metadata, user: r.user });
 
-/** A voice that is nobody: everyone the call listed has a name, and what is left never speaks for more than a moment ("uh-huh"
- * over someone else), too little to tell whose it is. Its lines lose their label, as when the other side isn't told apart,
- * instead of reading as one more person. Someone unlisted who does talk (two people at one computer) stays a voice. */
-const MOMENT = 3_000;
-export function people(segments: Segment[], speakers: SpeakerName[], attendees: string[]): Segment[] {
-  const named = new Set(speakers.map((s) => s.name)), labels = new Set(speakers.map((s) => s.label));
-  if (attendees.length < 2 || !attendees.every((a) => named.has(a))) return segments;
-  const talks = new Set(segments.filter((s) => s.end_ms - s.start_ms > MOMENT).map((s) => s.speaker));
-  return segments.map((s) => (s.channel === "system" && s.speaker && !labels.has(s.speaker) && !talks.has(s.speaker) ? { ...s, speaker: null } : s));
-}
-
 export const transcriptView = (t: Row<typeof transcripts>, attendees: string[]) => ({
-  recording_id: t.recordingId, status: t.status, language: t.language, model: t.model, segments: people(t.segments, t.speakers, attendees),
+  recording_id: t.recordingId, status: t.status, language: t.language, model: t.model, segments: said(t, attendees),
   speakers: t.speakers,
 });
 

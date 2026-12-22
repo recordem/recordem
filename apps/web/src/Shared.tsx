@@ -14,16 +14,19 @@ export function SharedPage({ token }: { token: string }) {
   const tr = useT(), { t } = tr;
   const [m, setM] = useState<SharedMeeting | null>(null);
   const [gone, setGone] = useState(false);
+  const [soon, setSoon] = useState(false);   // the notes are being written
   const [error, setError] = useState(false);
   const [person, setPerson] = useState<string | null>(null);
 
   const load = () => {
     setError(false);
     fetch(`${__API_BASE__}/v1/shared/${encodeURIComponent(token)}`, { credentials: "omit", cache: "no-store" }).then(async (r) => {
-      if (r.ok) setM(await r.json()); else if (r.status === 404 || r.status === 400) setGone(true); else setError(true);
+      if (r.ok) { setM(await r.json()); setSoon(false); } else if (r.status === 409) setSoon(true); else if (r.status === 404 || r.status === 400) { setGone(true); setSoon(false); } else setError(true);
     }).catch(() => setError(true));
   };
   useEffect(load, [token]);
+  // It completes itself: whoever opened it early only has to wait.
+  useEffect(() => { if (!soon) return; const timer = setInterval(load, 5_000); return () => clearInterval(timer); }, [soon, token]);
   useEffect(() => { document.title = `${m?.title || t("shared_notes")} · Recordem`; }, [m, t]);
 
   const tracks = useMemo<Track[]>(() => {
@@ -51,8 +54,9 @@ export function SharedPage({ token }: { token: string }) {
     <div className="shared">
       <a className="home-link" href={`${SITE}/?utm_source=share&utm_medium=referral`} aria-label="Recordem"><Logo /></a>
       {gone && <><main className="empty"><b>{t("shared_gone")}</b><p>{t("shared_gone_sub")}</p></main>{cta}</>}
-      {error && <main className="notice"><Icon name="alert" /><span className="body">{t("err_generic")}</span><button className="btn btn-sm" onClick={load}>{t("try_again")}</button></main>}
-      {!m && !gone && !error && <Loading />}
+      {soon && <><main className="empty" role="status"><b>{t("shared_soon")}</b><p>{t("shared_soon_sub")}</p></main>{cta}</>}
+      {error && !soon && <main className="notice"><Icon name="alert" /><span className="body">{t("err_generic")}</span><button className="btn btn-sm" onClick={load}>{t("try_again")}</button></main>}
+      {!m && !gone && !soon && !error && <Loading />}
       {m && (
         <>
           <main className="meeting">

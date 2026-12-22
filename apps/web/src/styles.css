@@ -41,6 +41,12 @@ body { margin: 0; min-height: 100vh; background: var(--bg); overflow-wrap: anywh
 .rc .silent { margin-top: calc(var(--space-3) * -1); }
 .rc .only { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-3); }
 .rc .live-bar { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-3) var(--space-4); border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--surface); }
+.rc .wait { display: flex; align-items: center; gap: var(--space-2); color: var(--text-2); font-size: 14px; }
+.rc .lines-soon { display: grid; gap: 10px; }
+.rc .lines-soon .skeleton:last-child { width: 64%; }
+.rc .draft-head { display: flex; align-items: center; gap: var(--space-2); }
+.rc .draft-head h2 { font-size: var(--text-sm); line-height: var(--lh-sm); color: var(--text-2); font-weight: var(--weight-bold); }
+.rc .transcript.draft .line p { color: var(--text-2); }
 .rc .in-call { flex-basis: 100%; }
 .rc .in-call .speaking { color: var(--text); font-weight: var(--weight-bold); }
 .rc .tl-head .select { min-height: var(--control-sm); font-size: var(--text-sm); }

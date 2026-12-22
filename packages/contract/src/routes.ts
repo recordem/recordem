@@ -138,9 +138,9 @@ export const getShare = createRoute({
 export const putShare = createRoute({
   method: "put", path: "/v1/recordings/{id}/share", operationId: "putShare", tags: ["sharing"],
   summary: "Share a recording's notes by link", ...needs("meetings:share"),
-  description: "Only who recorded it, once its notes are ready. Anyone with the link reads the notes, and the transcript when asked for, without an account; never the audio. Called again, it keeps the same link and changes what it shows.",
+  description: "Only who recorded it, once the call ended; until its notes are ready, the link says they are coming. Anyone with the link reads the notes, and the transcript when asked for, without an account; never the audio. Called again, it keeps the same link and changes what it shows.",
   request: { params: id, ...body(PutShare) },
-  responses: { 200: json(Share, "The link"), ...errors, ...notFound, 409: json(ErrorBody, "There are no notes yet") },
+  responses: { 200: json(Share, "The link"), ...errors, ...notFound, 409: json(ErrorBody, "The call is going on, or it has no notes") },
 });
 
 export const deleteShare = createRoute({
@@ -154,7 +154,7 @@ export const getShared = createRoute({
   method: "get", path: "/v1/shared/{token}", operationId: "getShared", tags: ["sharing"],
   summary: "What a link shows", description: "Public: the link is the permission.", "x-public": true,
   request: { params: z.object({ token: z.string().regex(/^[\w-]{20,64}$/) }) },
-  responses: { 200: json(Shared, "The shared notes"), 400: json(ErrorBody, "Not a link's token"), 404: json(ErrorBody, "No such link, or it was turned off") },
+  responses: { 200: json(Shared, "The shared notes"), 400: json(ErrorBody, "Not a link's token"), 404: json(ErrorBody, "No such link, or it was turned off"), 409: json(ErrorBody, "not_ready: the notes are being written; ask again in a while") },
 });
 
 export const putTrack = createRoute({

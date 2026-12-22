@@ -202,6 +202,8 @@
 .rc .empty p { color: var(--text-2); max-width: 38ch; }
 .rc .empty .btn { margin-top: var(--space-2); }
 .rc .skeleton { display: block; height: 12px; border-radius: 6px; background: linear-gradient(90deg, var(--surface-2) 25%, var(--surface-3) 45%, var(--surface-2) 65%) 0 0 / 300% 100%; animation: rc-shimmer 1.4s linear infinite; }
+.rc .spin { width: 14px; height: 14px; flex: none; border: 2px solid var(--line-strong); border-top-color: var(--text); border-radius: 50%; animation: rc-spin 1s linear infinite; }
+@keyframes rc-spin { to { transform: rotate(1turn); } }
 @keyframes rc-shimmer { to { background-position: -150% 0; } }
 .rc .notice { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); padding: var(--space-3) var(--space-4); border-radius: var(--radius-md); background: var(--warn-soft); }
 .rc .notice .icon { color: var(--warn); }
@@ -261,4 +263,4 @@
 .rc .tile .avatar { width: 40px; height: 40px; font-size: 16px; }
 .rc .tile.speaking { box-shadow: inset 0 0 0 2px var(--focus); }
 
-@media (prefers-reduced-motion: reduce) { .rc .dot.live, .rc .wave.live i, .rc .skeleton, .rc .enter { animation: none; } .rc .wave.live i { transform: scaleY(0.6); } }
+@media (prefers-reduced-motion: reduce) { .rc .dot.live, .rc .wave.live i, .rc .skeleton, .rc .spin, .rc .enter { animation: none; } .rc .wave.live i { transform: scaleY(0.6); } }

@@ -1,6 +1,6 @@
 // The recorder's part, for tests in the browser, on a signed-in page. `await recorded({ title, said: [["Ana Souza", "Hi"],
 // ["me", "Hello"]] })` is a call that ended: who said what, a line every 5 s (or at the second given third). Resolves with its ids once the notes are written.
-// A name ending in "?" is a voice the call app couldn't name. Also: minutes, at (when it started), app, live (it goes on, until `await finished()`).
+// A name ending in "?" is a voice the call app couldn't name. Also: minutes, at (when it started), app, live (it goes on, until `await hungUp()`, when only the draft is in, or `await finished()`).
 const SILENCE = "ZkxhQ4AAACJAAEAAAAALAAANAfQA8AAHUwCrqrfAf8Xf2T5SA4TfwF6a//jkCABHAAAA5kr/+OQIAUAAAACKMv/45AgCSQAAAD66//jkCANOAAAAUsL/+OQIBFsAAADXr//45AgFXAAAALvX//jkCAZVAAAAD1//+OQIB1IAAABjJ//45AgIfwAAAIWA//jkCAl4AAAA6fj/+OQICnEAAABdcP/45AgLdgAAADEI//jkCAxjAAAAtGX/+OQIDWQAAADYHf/45AgObQAAAGyV//jkCA9qAAAAAO3/+OQIEDcAAAAh3v/45AgRMAAAAE2m//jkCBI5AAAA+S7/+OQIEz4AAACVVv/45AgUKwAAABA7//jkCBUsAAAAfEP/+OQIFiUAAADIy//45AgXIgAAAKSz//jkCBgPAAAAQhT/+OQIGQgAAAAubP/45AgaAQAAAJrk//jkCBsGAAAA9pz/+OQIHBMAAABz8f/4dAgdEv8oAAAADx4="; // a minute, FLAC
 window.recorded = async ({ title = null, said = [], minutes = 30, at = new Date(Date.now() - minutes * 60_000), app = "google_meet", live = false } = {}) => {
   const call = async (method, path, body, type = "application/json") => {
@@ -24,6 +24,7 @@ window.recorded = async ({ title = null, said = [], minutes = 30, at = new Date(
     await call("PUT", `/recordings/${id}/tracks/mix`, Uint8Array.from(atob(SILENCE), (c) => c.charCodeAt(0)), "audio/flac");
   };
   window.finished = end;
+  window.hungUp = () => call("POST", `/recordings/${id}/live`, { from: segments.length, segments: [], ended: true });
   if (live) return { meeting_id, recording_id: id };
 
   await call("PUT", `/recordings/${id}/transcript`, { ended_at: new Date(start.getTime() + minutes * 60_000).toISOString(), language: "en", model: "whisper", segments, speakers });

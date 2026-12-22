@@ -36,6 +36,32 @@ test("a link shows only the notes, the transcript when asked for, and nothing on
   await expect(guest.getByText("Weekly sync")).toHaveCount(0);
 });
 
+test("after the call the page says what is coming, and its link can already be sent", async ({ page, user, browser }) => {
+  await user.recorded({ ...CALL, live: true });
+  await page.getByRole("link", { name: "Weekly sync" }).click();
+  await expect(page.locator(".live-bar .badge")).toHaveText("Recording");
+  await page.evaluate(() => (window as any).hungUp());
+  await expect(page.getByText(/^Writing the final text. The notes come in about \d min.$/)).toBeVisible();
+  await expect(page.getByText("Draft", { exact: true })).toBeVisible();
+  await expect(page.getByText("Let's start with the release.")).toBeVisible();
+  await expect(page.locator(".live-bar")).toHaveCount(0);
+
+  await page.getByRole("button", { name: "Share" }).click();
+  await page.getByRole("button", { name: "Create link" }).click();
+  await expect(page.getByText("You can send it now.")).toBeVisible();
+  const guest = await (await browser.newContext({ locale: "pt-BR" })).newPage();
+  await guest.goto(await page.getByRole("textbox", { name: "Copy link" }).inputValue());
+  await expect(guest.getByText("As notas estão quase prontas")).toBeVisible();
+  await expect(guest.getByText("Weekly sync")).toHaveCount(0);
+
+  await page.evaluate(() => (window as any).finished());
+  await expect(page.getByText("Anyone with this link can read it")).toBeVisible();
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect(page.getByText("Summary of Weekly sync")).toBeVisible();
+  await expect(page.getByText("Draft", { exact: true })).toHaveCount(0);
+  await expect(guest.getByText("Summary of Weekly sync")).toBeVisible({ timeout: 15_000 });
+});
+
 test("search engines are told to leave shared meetings alone", async ({ request }) => {
   const res = await request.get("http://localhost:39412/s/some-token-of-a-meeting-x");
   expect(res.headers()["x-robots-tag"]).toBe("noindex");

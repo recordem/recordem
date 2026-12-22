@@ -4,7 +4,7 @@
 // - notes: a final transcript is read by a language model (notes.ts), when one is configured (llm.ts).
 // - facts: how many people sign up, record and come back, when the server measures it (measure.ts). Off by default.
 // - team: key moments for whoever runs the server, in their Telegram (team.ts). Off by default.
-import { connect, meetings, notes, recordings, transcripts, webhooks } from "@recordem/db";
+import { connect, meetings, notes, recordings, said, transcripts, webhooks } from "@recordem/db";
 import { Queue, Worker, type Job } from "bullmq";
 import { and, eq, isNull } from "drizzle-orm";
 import IORedis from "ioredis";
@@ -108,7 +108,7 @@ async function noteTake(job: Job<{ workspace: string; recording: string }>) {
   if (!row || row.t.status !== "final") return;
   const { r, t, title } = row;
   const me = t.speakers.find((s) => s.label === "mic")?.name ?? null;
-  const taken = await takeNotes({ title, language: t.language, segments: t.segments, speakers: t.speakers, participants: r.attendees, me });
+  const taken = await takeNotes({ title, language: t.language, segments: said(t, r.attendees), speakers: t.speakers, participants: r.attendees, me });
   for (const g of taken.guesses) {
     const kept = taken.named.find((n) => n.label === g.label);
     console.log(`notes ${id}: ${g.label} ${kept ? `is ${kept.name}` : `not named ${g.name}`} (${g.evidence}: ${g.quote})`);

@@ -9,7 +9,7 @@ import { useT } from "./i18n";
 
 type Share = components["schemas"]["Share"];
 
-export function ShareDialog({ recording, onClose }: { recording: string; onClose: () => void }) {
+export function ShareDialog({ recording, ready, onClose }: { recording: string; /** Its notes are there. */ ready: boolean; onClose: () => void }) {
   const { t } = useT();
   const box = useRef<HTMLDialogElement>(null);
   const [share, setShare] = useState<Share | null | undefined>(undefined);   // undefined: not known yet
@@ -49,7 +49,7 @@ export function ShareDialog({ recording, onClose }: { recording: string; onClose
       {share === null && <p className="t2">{t("share_off")}</p>}
       {share && (
         <>
-          <p className="t2">{t("share_on")}</p>
+          <p className="t2">{t(ready ? "share_on" : "share_early")}</p>
           <div className="copy">
             <input className="input" readOnly value={url} aria-label={t("share_copy")} onFocus={(e) => e.currentTarget.select()} />
             <button className="btn btn-primary" onClick={copy}><Icon name={copied ? "check" : "link"} />{copied ? t("copied") : t("share_copy")}</button>

@@ -1,6 +1,6 @@
 // The workspace's calls as the assistant reads them: plain text, each call known by the first 8 characters of its
 // recording's id ("3fa85f64"), short enough for a language model to copy without mistakes.
-import { meetings, notes, recordings, transcripts, type Db, type Segment, type SpeakerName } from "@recordem/db";
+import { meetings, notes, recordings, said, transcripts, type Db, type Segment, type SpeakerName } from "@recordem/db";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { search } from "../search";
 import { notesView } from "../views";
@@ -11,6 +11,8 @@ export type Call = {
   live: boolean;
   /** Whoever asks recorded it: its microphone is their voice. */
   mine: boolean;
+  /** Everyone the call app listed. */
+  attendees: string[];
   /** Everyone in it by name, whoever recorded it too. */
   people: string[];
   /** Whoever recorded it, by name. */
@@ -40,7 +42,7 @@ async function catalog(db: Db, ws: string, subject: string): Promise<Call[]> {
     .orderBy(desc(recordings.startedAt), desc(recordings.id));
   return rows.map((r) => ({
     ref: r.id.slice(0, 8), recordingId: r.id, meetingId: r.meetingId, title: r.title, startedAt: r.startedAt, endedAt: r.endedAt,
-    live: r.status === "live", mine: r.owner === subject, people: [...new Set([...r.attendees, ...r.speakers.map((s) => s.name)])],
+    live: r.status === "live", mine: r.owner === subject, attendees: r.attendees, people: [...new Set([...r.attendees, ...r.speakers.map((s) => s.name)])],
     recorder: r.speakers.find((s) => s.label === "mic")?.name ?? null, language: r.language,
   }));
 }
@@ -76,7 +78,7 @@ export async function open(db: Db, ws: string, subject: string, zone: string, no
       .where(and(inArray(transcripts.recordingId, ids), eq(transcripts.workspaceId, ws)));
     return cs.flatMap((c) => {
       const r = rows.find((x) => x.transcripts.recordingId === c.recordingId);
-      return r ? [{ call: c, transcript: r.transcripts, notes: r.notes && notesView(r.notes, r.transcripts.speakers) }] : [];
+      return r ? [{ call: c, transcript: { ...r.transcripts, segments: said(r.transcripts, c.attendees) }, notes: r.notes && notesView(r.notes, r.transcripts.speakers) }] : [];
     });
   };
   /** Action items keep "mic" or "system:2" for a voice without a name. */

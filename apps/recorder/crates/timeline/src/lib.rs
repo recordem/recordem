@@ -70,13 +70,16 @@ pub struct Options {
     /// A voice with less speech than this, in a call where another has more, is diarization noise (a cluster of
     /// everyone's "yeah"): its lines get the person the app showed or nobody.
     pub small_voice_ms: u64,
+    /// A voice that never says a line longer than this, in a call where another does, is no person left to name but bits
+    /// of sound (a 79 min call, Dec 2026: 74 s of "mm-hmm" in 82 lines): its lines get the person the app showed or nobody.
+    pub moment_ms: u64,
     /// A roll (who is listed, who is muted) holds this long without a newer one.
     pub roll_hold_ms: u64,
 }
 
 impl Default for Options {
     fn default() -> Self {
-        Options { max_gap_ms: 1_500, lag_ms: 300, min_share: 0.6, lead: 1.5, min_lead_share: 0.45, min_overlap_ms: 2_000, stale_ms: 8_000, pad_before_ms: 500, pad_after_ms: 300, pad_weight: 0.25, line_share: 0.6, voice_coverage: 0.25, small_voice_ms: 10_000, roll_hold_ms: 6_000 }
+        Options { max_gap_ms: 1_500, lag_ms: 300, min_share: 0.6, lead: 1.5, min_lead_share: 0.45, min_overlap_ms: 2_000, stale_ms: 8_000, pad_before_ms: 500, pad_after_ms: 300, pad_weight: 0.25, line_share: 0.6, voice_coverage: 0.25, small_voice_ms: 10_000, moment_ms: 3_000, roll_hold_ms: 6_000 }
     }
 }
 
@@ -284,7 +287,7 @@ pub fn attribute(turns: &[Turn], intervals: &[Interval], rolls: &[Roll], opts: &
             if let Some(name) = only_one_at(rolls, t.middle_ms(), opts) {
                 return Who::Person { name, share: ELIMINATED, by: By::Alone };
             }
-            if voices.real(&t.label) { Who::Voice(t.label.clone()) } else { Who::Nobody }
+            if voices.real(&t.label) && voices.talks(&t.label, opts) { Who::Voice(t.label.clone()) } else { Who::Nobody }
         })
         .collect()
 }
@@ -293,6 +296,8 @@ pub fn attribute(turns: &[Turn], intervals: &[Interval], rolls: &[Roll], opts: &
 struct Voices<'a> {
     lines: HashMap<&'a str, Vec<usize>>,
     length_ms: HashMap<&'a str, u64>,
+    /// Its longest line.
+    longest_ms: HashMap<&'a str, u64>,
     /// Below this a voice is diarization noise (`Options::small_voice_ms`), when another spoke for longer.
     noise_below_ms: u64,
 }
@@ -301,18 +306,26 @@ type Named<'a> = HashMap<&'a str, (String, f64, By)>;
 
 impl<'a> Voices<'a> {
     fn of(turns: &'a [Turn], opts: &Options) -> Voices<'a> {
-        let (mut lines, mut length_ms) = (HashMap::<&str, Vec<usize>>::new(), HashMap::<&str, u64>::new());
+        let (mut lines, mut length_ms, mut longest_ms) = (HashMap::<&str, Vec<usize>>::new(), HashMap::<&str, u64>::new(), HashMap::<&str, u64>::new());
         for (i, t) in turns.iter().enumerate().filter(|(_, t)| !t.label.is_empty()) {
             lines.entry(&t.label).or_default().push(i);
             *length_ms.entry(&t.label).or_default() += t.duration_ms();
+            let l = longest_ms.entry(&t.label).or_default();
+            *l = t.duration_ms().max(*l);
         }
         let longest = length_ms.values().copied().max().unwrap_or(0);
-        Voices { lines, length_ms, noise_below_ms: if longest >= opts.small_voice_ms { opts.small_voice_ms } else { 0 } }
+        Voices { lines, length_ms, longest_ms, noise_below_ms: if longest >= opts.small_voice_ms { opts.small_voice_ms } else { 0 } }
     }
 
     /// A voice, and not diarization noise.
     fn real(&self, label: &str) -> bool {
         self.length_ms.get(label).is_some_and(|&l| l >= self.noise_below_ms)
+    }
+
+    /// It says more than a moment at least once, or no voice of the call does.
+    fn talks(&self, label: &str, opts: &Options) -> bool {
+        let longest = |l: &str| self.longest_ms.get(l).copied().unwrap_or(0);
+        longest(label) > opts.moment_ms || self.longest_ms.values().all(|&ms| ms <= opts.moment_ms)
     }
 
     /// Each voice's name by the vote of its lines, weighed by duration: the winner needs `min_share` of the named
@@ -582,6 +595,18 @@ mod tests {
         turns.extend((0..12).map(|k| turn("system:3", 1_000 + k * 3_200, 1_900 + k * 3_200)));
         let w = attribute(&turns, &intervals(&s, &opts), &rolls(40_000, &["Ana", "Bia", "Caio"], &[]), &opts);
         assert!(by(&w).iter().all(|p| !matches!(p, Some(("Caio", _)))), "{w:?}");
+    }
+
+    #[test]
+    fn many_short_scraps_are_not_one_more_voice() {
+        let opts = Options { lag_ms: 0, ..Default::default() };
+        // Ana talks; later, over the person on this Mac, 40 bits of a second each that nobody is shown for.
+        let s: Vec<Sample> = (0..80).map(|i| sample(i * 250, &["Ana"])).collect();
+        let mut turns = vec![turn("system:1", 0, 19_000)];
+        turns.extend((0..40).map(|k| turn("system:2", 60_000 + k * 5_000, 60_900 + k * 5_000)));
+        let w = attribute(&turns, &intervals(&s, &opts), &[], &opts);
+        assert_eq!(by(&w[..1]), [Some(("Ana", By::Voice))]);
+        assert!(w[1..].iter().all(|w| *w == Who::Nobody), "{w:?}");
     }
 
     #[test]

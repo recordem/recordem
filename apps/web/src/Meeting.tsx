@@ -10,9 +10,10 @@ import { subject } from "./auth";
 import { callApp, clock, linesClass, duration, isVoice, meetingName, speakerName, voiceOf } from "./format";
 import { Frame, Loading } from "./Frame";
 import { useT } from "./i18n";
-import { NotesView, notesText, type Owner } from "./NotesView";
+import { NotesSoon, NotesView, notesText, type Owner } from "./NotesView";
 import { list, navigate } from "./router";
 import { ShareDialog } from "./Share";
+import { waiting } from "./wait";
 
 /** What a search result asked for: its recording, and the moment in it. */
 const wanted = () => { const q = new URLSearchParams(location.search); return { recording: q.get("r"), at: q.has("t") ? Number(q.get("t")) : null }; };
@@ -63,7 +64,7 @@ export function MeetingPage({ id }: { id: string }) {
   if (!meeting) return <Frame><Loading /></Frame>;
   const rec = meeting.recordings.find((r) => r.id === pick) ?? meeting.recordings.at(-1);
 
-  const live = !!rec && (!rec.ended_at || rec.transcript === "live");
+  const live = !!rec && !rec.ended_at;
   const panel = !!canAsk && asking && !!rec && rec.transcript !== "none";
   const onCite = (c: Citation) => {
     if (matchMedia("(max-width: 900px)").matches) setAsking(false);
@@ -116,7 +117,7 @@ export function MeetingPage({ id }: { id: string }) {
         {rec
           ? <RecordingView key={rec.id} rec={rec} title={meetingName(tr, meeting)} onChange={load} onNotes={setNotes} jump={jump} details={details} onCloseDetails={closeDetails} />
           : <p className="t2">{t("no_recording")}</p>}
-        {sharing && rec && <ShareDialog recording={rec.id} onClose={() => setSharing(false)} />}
+        {sharing && rec && <ShareDialog recording={rec.id} ready={!!notes} onClose={() => setSharing(false)} />}
       </main>
       {panel && <MeetingChat meeting={id} live={live} focus={opened.current} onCite={onCite} onClose={closeAsk} />}
       </div>
@@ -196,7 +197,7 @@ function RecordingView({ rec, title, onChange, onNotes, jump, details, onCloseDe
   const tr = useT(), { t: say } = tr;
   const [t, setT] = useState<Transcript | null>(null);
   const [missing, setMissing] = useState(false);
-  const [notes, setNotes] = useState<Notes | null>(null);
+  const [notes, setNotes] = useState<Notes | null | undefined>(undefined);   // undefined: not known yet
   // The whole call by default; tracks can arrive after the page opened (the upload follows the transcript).
   const [chosen, setTrack] = useState<"mix" | "mic_hq" | null>(null);
   const track = chosen ?? (rec.tracks.some((x) => x.kind === "mix") ? "mix" : rec.tracks[0]?.kind ?? null);
@@ -210,7 +211,8 @@ function RecordingView({ rec, title, onChange, onNotes, jump, details, onCloseDe
   const [people, setPeople] = useState<Participants | null>(rec.participants ?? null);
   const audio = useRef<HTMLAudioElement>(null);
   const bottom = useRef<HTMLDivElement>(null);
-  const live = !rec.ended_at || rec.transcript === "live";
+  const live = !rec.ended_at;
+  const draft = live || rec.transcript === "live";
 
   // Lines that arrive while it is being read may not be in the answer: it is read again.
   const arrived = useRef(0);
@@ -251,7 +253,7 @@ function RecordingView({ rec, title, onChange, onNotes, jump, details, onCloseDe
   useEffect(() => {
     const ctl = new AbortController();
     void api.stream({
-      recordingId: rec.id, signal: ctl.signal, onOpen: loadTranscript,
+      recordingId: rec.id, signal: ctl.signal, onOpen: () => { void loadTranscript(); void loadNotes(); onChange(); },   // what came while it was away
       onEvent: (e) => {
         if (e.type === "transcript.live") {
           const { from, segments } = e.data as { from: number; segments: Segment[] };
@@ -285,6 +287,9 @@ function RecordingView({ rec, title, onChange, onNotes, jump, details, onCloseDe
     addEventListener("scroll", on, { passive: true });
     return () => removeEventListener("scroll", on);
   }, []);
+  // Once it ends, what comes next is said at the top.
+  const was = useRef(live);
+  useEffect(() => { if (was.current && !live && follow.current) scrollTo({ top: 0, behavior: "smooth" }); was.current = live; }, [live]);
   useEffect(() => { if (live && follow.current) bottom.current?.scrollIntoView({ block: "end", behavior: "smooth" }); }, [live, t?.segments.length]);
 
   const segs = t?.segments ?? [];
@@ -332,9 +337,18 @@ function RecordingView({ rec, title, onChange, onNotes, jump, details, onCloseDe
   const silent = known ? rec.attendees.filter((a) => a !== me && !names.some((n) => n.name === a)) : [];
   const owner: Owner = (o) => (isVoice(o) ? speakerName(say, o === "mic" ? { channel: "mic" } : { channel: "system", speaker: o }, segs, names) : o);
 
-  const copied = notes && !live ? notesText(say, title, notes, owner) : null;
+  const copied = notes && !draft ? notesText(say, title, notes, owner) : null;
   useEffect(() => { onNotes(copied); return () => onNotes(null); }, [copied, onNotes]);
-  const soon = !notes && !live && rec.transcript === "final" && !!rec.ended_at && Date.now() - new Date(rec.ended_at).getTime() < 10 * 60_000;
+  // Without a language model on the server there are no notes to wait for, only the text.
+  const writes = useCanAsk() !== false;
+  const [clockNow, setClockNow] = useState(Date.now);
+  const next = waiting(rec, clockNow);
+  const wait = next?.step === "notes" && (!writes || notes !== null) ? null : next;
+  useEffect(() => {
+    if (!wait) return;
+    const timer = setInterval(() => setClockNow(Date.now()), 20_000);
+    return () => clearInterval(timer);
+  }, [!wait]);
 
   return (
     <>
@@ -342,17 +356,20 @@ function RecordingView({ rec, title, onChange, onNotes, jump, details, onCloseDe
         <div className="live-bar">
           <span className="badge badge-rec"><span className="dot live" />{say("recording")}</span>
           <span className="t2 sm grow">{say("draft")}</span>
-          {!rec.ended_at && <button className="btn btn-sm" disabled={stopping} onClick={stop}>{stopping ? say("stop_asked") : say("stop_recording")}</button>}
+          <button className="btn btn-sm" disabled={stopping} onClick={stop}>{stopping ? say("stop_asked") : say("stop_recording")}</button>
           {people && people.people.length > 0 && <InCall p={people} />}
         </div>
       )}
-      {soon && <p><span className="badge">{say("notes_soon")}</span></p>}
+      {wait && (wait.step === "text" && wait.late
+        ? <div className="notice" role="status"><span className="body"><b>{say("wait_late")}</b><span>{say("wait_late_sub")}</span></span></div>
+        : <p className="wait" role="status"><span className="spin" />{wait.step === "notes" ? say("wait_notes") : wait.minutes > 1 ? say(writes ? "wait_text" : "wait_text_only", { n: wait.minutes }) : say("wait_text_soon")}</p>)}
+      {wait && writes && <NotesSoon t={say} />}
       {notes && <NotesView t={say} notes={notes} owner={owner} />}
       {/* Without a transcript there is no timeline to play from: the browser's own controls. */}
-      {src && <audio ref={audio} src={src} preload="metadata" controls={live || !tracks.length} onTimeUpdate={(e) => { if (played) setAt(e.currentTarget.currentTime * 1000); }}
+      {src && <audio ref={audio} src={src} preload="metadata" controls={draft || !tracks.length} onTimeUpdate={(e) => { if (played) setAt(e.currentTarget.currentTime * 1000); }}
         onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)} onEnded={() => setPlaying(false)}
         onLoadedMetadata={(e) => { if (Number.isFinite(e.currentTarget.duration)) setLength(e.currentTarget.duration * 1000); onLoaded(); }} />}
-      {!live && tracks.length > 0 && (
+      {!draft && tracks.length > 0 && (
         <Timeline t={say} tracks={tracks} total={total} at={src ? at : undefined} picked={person} onSeek={src ? seek : undefined}
           onPick={(k) => setPerson((p) => (p === k ? null : k))}
           head={src && (
@@ -368,13 +385,14 @@ function RecordingView({ rec, title, onChange, onNotes, jump, details, onCloseDe
             </>
           )} />
       )}
-      {!live && silent.length > 0 && <p className="t2 sm silent">{say("silent", { names: tr.names(silent) })}</p>}
-      {details && <Details rec={rec} t={t} notes={notes} onClose={onCloseDetails} />}
-      {missing && !live && <p className="t2">{say("no_transcript")}</p>}
+      {!draft && silent.length > 0 && <p className="t2 sm silent">{say("silent", { names: tr.names(silent) })}</p>}
+      {details && <Details rec={rec} t={t} notes={notes ?? null} onClose={onCloseDetails} />}
+      {missing && !draft && !wait && <p className="t2">{say("no_transcript")}</p>}
       {person && <p className="only"><span className="t2 sm">{say("only_person", { name: tracks.find((x) => x.key === person)?.name ?? "" })}</span><button className="link sm" onClick={() => setPerson(null)}>{say("show_all")}</button></p>}
-      <ol className={`${linesClass(segs)} transcript`}>
+      {!live && draft && segs.length > 0 && <div className="draft-head"><h2>{say("transcript")}</h2><span className="badge">{say("draft_badge")}</span></div>}
+      <ol className={`${linesClass(segs)} transcript${!live && draft ? " draft" : ""}`}>
         {turns(segs.map((s, i) => ({ s, i })).filter(({ s }) => !person || voiceOf(s) === person), (s) => speakerName(say, s, segs, names)).map(({ s, i, who, same, asides }) => {
-          const nameable = s.channel === "system" && !!s.speaker && !live;
+          const nameable = s.channel === "system" && !!s.speaker && !draft;
           return (
             <li key={i} data-line={i} className={`line ${color(s)}${i === now || asides.some((a) => a.i === now) ? " is-now" : ""}${same ? " cont" : ""}`}>
               {!same && (nameable
