@@ -89,6 +89,7 @@ export const es: Record<Key, string> = {
   chat_delete: "Eliminar conversación",
   chat_delete_ask: "¿Eliminar esta conversación?",
   step_search: "Buscó {words}",
+  step_search_others: "Buscó en otras reuniones: {words}",
   step_more: "{words} y {n} más",
   step_read: "Leyó {name}",
   step_list: "Revisó la lista de reuniones",

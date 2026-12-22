@@ -2,14 +2,14 @@
 // prompt, tools or model. Needs LLM_API_KEY and a throwaway database, already migrated: DATABASE_URL.
 //   bun evals/run.ts [cases.json] [--only text] [--say]      --say prints every answer, not only the wrong ones
 // A case is right when the answer has every `says` (each a regular expression, any case), none of `never`, and cites one of
-// the calls in `cites` (their refs; [] means it should cite none). The file's own calls are written to the database first.
+// the calls in `cites` (their refs; [] means it should cite none). With `looks: false`, it has to answer without looking anywhere. The file's own calls are written to the database first.
 import { calls as saved } from "./seed";
 import { connect, type ChatTurn } from "@recordem/db";
 import { answer, type Answer } from "../src/ask/agent";
 import { open } from "../src/ask/calls";
 import { MODEL } from "../src/ask/model";
 
-export type Case = { ask: string | string[]; about?: string; says?: string[]; never?: string[]; cites?: string[] };
+export type Case = { ask: string | string[]; about?: string; says?: string[]; never?: string[]; cites?: string[]; looks?: boolean };
 type File = { workspace: string; person: string; zone?: string; /** When the questions are asked; without it, now. */ now?: string; calls?: Parameters<typeof saved>[3]; cases: Case[] };
 
 const args = process.argv.slice(2), flag = (n: string) => args.includes(n);
@@ -40,6 +40,7 @@ async function run(c: Case): Promise<Result> {
     ...(c.never ?? []).filter((r) => new RegExp(r, "i").test(text)).map((r) => `says ${r}`),
     ...(c.cites && (c.cites.length ? !c.cites.some((r) => cited.includes(r)) : cited.length > 0) ? [`cites ${[...new Set(cited)].join(", ") || "nothing"}, not ${c.cites.join(" or ") || "nothing"}`] : []),
   ];
+  if (c.looks === false && last!.steps.length) wrong.push("looked elsewhere");
   return { c, last, wrong, ms, first, tokens };
 }
 

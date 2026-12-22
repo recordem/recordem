@@ -69,14 +69,14 @@ function Answer({ turn, here, open, onCite }: { turn: ChatTurn; here?: string; o
 }
 
 /** What it looked at, in a line: the words, then the meetings. */
-function stepsText({ t }: Translator, steps: ChatStep[]) {
+function stepsText({ t }: Translator, steps: ChatStep[], others: boolean) {
   const quoted = [...new Set(steps.flatMap((s) => (s.query ?? "").split(/\s+or\s+/i)).map((w) => w.replaceAll('"', "").trim()))].filter(Boolean).map((w) => `"${w}"`);
   const words = quoted.length > 3 ? t("step_more", { words: quoted.slice(0, 3).join(", "), n: quoted.length - 3 }) : quoted.join(", ");
   const names = [...new Set(steps.flatMap((s) => (s.meeting ? [s.meeting.title || t("untitled")] : [])))];
   const read = names.length > 3 ? t("step_more", { words: names.slice(0, 3).join(", "), n: names.length - 3 }) : names.join(", ");
   return [
     steps.some((s) => s.kind === "list") && t("step_list"), steps.some((s) => s.kind === "tasks") && t("step_tasks"),
-    words && t("step_search", { words }), read && t("step_read", { name: read }),
+    words && t(others ? "step_search_others" : "step_search", { words }), read && t("step_read", { name: read }),
   ].filter((x): x is string => !!x);
 }
 
@@ -106,7 +106,7 @@ function Thread({ id, meeting, live, focus = true, open, onCite, suggestions }: 
               {turn.during_ms !== null && !live && <p className="asked t2">{t("ask_during", { time: clock(turn.during_ms) })}</p>}
               <p className="q">{turn.question}</p>
               <div className="a">
-                {turn.steps.length > 0 && <p className="steps">{stepsText(tr, turn.steps).map((s) => <span key={s}>{s}</span>)}</p>}
+                {turn.steps.length > 0 && <p className="steps">{stepsText(tr, turn.steps, !!meeting).map((s) => <span key={s}>{s}</span>)}</p>}
                 {turn.status === "answering" && !turn.answer && <p className="t2 looking"><Icon name="spark" />{t("ask_looking")}</p>}
                 {turn.answer && <Answer turn={turn} here={meeting} open={open} onCite={onCite} />}
                 {turn.status === "failed" && <p className="hstack"><span className="t2">{t("ask_failed")}</span>{turn === last && <button className="btn btn-sm" onClick={() => send(turn.question)}>{t("try_again")}</button>}</p>}

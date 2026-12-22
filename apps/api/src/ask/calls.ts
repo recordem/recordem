@@ -125,23 +125,23 @@ export async function open(db: Db, ws: string, subject: string, zone: string, no
     /** "[12:05] Ana Souza: text" for each line between two moments; past a page, says where to go on. */
     async transcript(c: Call, fromMs = 0, toMs = Infinity, max = PAGE_CHARS) {
       const [r] = await read([c]);
-      if (!r) return { text: "No transcript.", segments: [] as Segment[] };
+      if (!r) return { text: "No transcript.", whole: true };
       const who = speaker(c, r.transcript.speakers);
       const out: string[] = [];
-      let size = 0;
+      let size = 0, whole = true;
       for (const s of r.transcript.segments) {
         if (s.end_ms <= fromMs || s.start_ms >= toMs) continue;
         const line = `[${clock(s.start_ms)}] ${who(s)}: ${s.text}`;
-        if (size + line.length > max) { out.push(`(it goes on: read from ${clock(s.start_ms)})`); break; }
+        if (size + line.length > max) { whole = false; out.push(`(it goes on: read from ${clock(s.start_ms)})`); break; }
         size += line.length;
         out.push(line);
       }
-      return { text: out.join("\n") || "Nothing was said there.", segments: r.transcript.segments };
+      return { text: out.join("\n") || "Nothing was said there.", whole };
     },
 
-    /** What a search finds, by call: the calls in the order of their best hit. */
-    async find(q: string, days: { from?: string | null; to?: string | null }, only?: Call) {
-      const within = only ? [only] : between(days.from, days.to);
+    /** What a search finds, by call: the calls in the order of their best hit. `except` is one already read whole. */
+    async find(q: string, days: { from?: string | null; to?: string | null }, only?: Call, except?: Call) {
+      const within = only ? [only] : between(days.from, days.to).filter((c) => c !== except);
       const ok = new Set(within.map((c) => c.recordingId));
       const hits = await search(db, ws, { q, limit: 400, meeting_id: only?.meetingId });
       const by = new Map<Call, string[]>();

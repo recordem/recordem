@@ -88,6 +88,7 @@ export const en = {
   chat_delete: "Delete conversation",
   chat_delete_ask: "Delete this conversation?",
   step_search: "Searched {words}",
+  step_search_others: "Searched other meetings for {words}",
   step_more: "{words} and {n} more",
   step_read: "Read {name}",
   step_list: "Looked through the meetings",

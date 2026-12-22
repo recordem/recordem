@@ -43,8 +43,8 @@ const days = {
 };
 const moment = z.string().regex(/^\d+:\d\d(:\d\d)?$/);
 
-/** The tools; `seen` is told what each one looked at. */
-function toolsOf(calls: Calls, seen: (s: ChatStep) => void) {
+/** The tools; `seen` is told what each one looked at. A search leaves out `about`, the call already given whole. */
+function toolsOf(calls: Calls, seen: (s: ChatStep) => void, about?: Call) {
   const known = (ref: string) => calls.byRef.get(ref.trim().toLowerCase().slice(0, 8));
   const reading = (c: Call) => seen({ kind: "read", query: null, meeting: { id: c.meetingId, title: c.title } });
   const none = (ref: string) => `There is no call ${ref}. Refs come from list_calls and search.`;
@@ -60,7 +60,7 @@ function toolsOf(calls: Calls, seen: (s: ChatStep) => void) {
         if (call && !only) return none(call);
         return (await Promise.all(queries.map(async (q) => {
           seen({ kind: "search", query: q, meeting: null });
-          return `## ${q}\n${await calls.find(q, { from, to }, only)}`;
+          return `## ${q}\n${await calls.find(q, { from, to }, only, about)}`;
         }))).join("\n\n");
       },
     }),
@@ -104,23 +104,27 @@ function toolsOf(calls: Calls, seen: (s: ChatStep) => void) {
 }
 
 /** What it knows before looking: the call asked about, whole, or the latest ones by title. */
-async function context(calls: Calls, about: Call | undefined): Promise<string> {
+async function context(calls: Calls, about: Call | undefined): Promise<{ text: string; whole: boolean }> {
   const spoken = calls.languages();
   const who = [calls.me && `The person who asks is ${calls.me}.`, spoken.length && `The calls are in ${spoken.join(", ")}: search in ${spoken.length > 1 ? "all of these" : "it"}.`].filter(Boolean).join(" ") + "\n\n";
   if (!about) {
     const latest = calls.calls.slice(0, RECENT);
-    return `${who}The person's latest calls (${latest.length} of ${calls.calls.length}):\n${latest.map(calls.header).join("\n") || "none yet"}`;
+    return { whole: false, text: `${who}The person's latest calls (${latest.length} of ${calls.calls.length}):\n${latest.map(calls.header).join("\n") || "none yet"}` };
   }
   // With whom they talked before is asked a lot, and a search by name can't tell before from after.
   const others = about.people.filter((p) => p !== calls.me);
   const shared = calls.calls.filter((c) => c.meetingId !== about.meetingId && c.people.some((p) => others.includes(p)));
   const list = (title: string, cs: Call[]) => `${title}: ${cs.length ? `\n${cs.slice(0, 15).map(calls.header).join("\n")}${cs.length > 15 ? `\n(and ${cs.length - 15} more)` : ""}` : "none"}`;
   const [notes, whole] = await Promise.all([about.live ? "" : calls.notes([about]), calls.transcript(about, 0, Infinity, WHOLE_CHARS)]);
-  return [
-    `${who}The question is about this call${about.live && !about.endedAt ? ", which is going on right now: the transcript is a draft, up to this moment" : ""}. "These people" are the ones in it. You have all of it here: use the tools only for other calls.`,
+  const all = whole.whole;
+  const text = [
+    `${who}The question is about this call${about.live && !about.endedAt ? ", which is going on right now: the transcript is a draft, up to this moment" : ""}. "These people" are the ones in it. ${all
+      ? `You have all of it here. What was said, decided, asked, promised or left open means in this call: answer that from what is below, at once, and if it didn't come up, say so. The tools are for the other calls: use them only when the question itself points to them (before, another meeting, what somebody usually does), or asks for a fact that this call mentions without giving.`
+      : "It is too long to be here whole: read the rest of it with the tools."}`,
     `# ${calls.header(about)}`, notes && `Its notes:\n${notes}`, `Its transcript:\n${whole.text}`,
     others.length ? `${list("Calls with any of these people before this one", shared.filter((c) => c.startedAt < about.startedAt))}\n${list("And after it", shared.filter((c) => c.startedAt >= about.startedAt))}` : "",
   ].filter(Boolean).join("\n\n");
+  return { text, whole: all };
 }
 
 /** Earlier questions, with their citations written as the model writes them. */
@@ -183,9 +187,10 @@ export async function answer(o: { calls: Calls; about?: Call; turns: ChatTurn[];
   };
   const now = o.about?.live && !o.about.endedAt ? `, ${clock(o.calls.now().getTime() - o.about.startedAt.getTime())} into the call` : "";
   const asked: ModelMessage[] = [...past(o.turns), { role: "user", content: `(Now: ${o.calls.today()}${now}; ${o.calls.weeks()})\n${o.question}\n(Answer in the language of this question, not of the calls.)` }];
+  const known = await context(o.calls, o.about);
   const settings = {
     model, maxRetries: 2, maxOutputTokens: 4000, temperature: 0.2, abortSignal: AbortSignal.timeout(TIMEOUT_MS),
-    instructions: `${SYSTEM}\n\n${await context(o.calls, o.about)}`,
+    instructions: `${SYSTEM}\n\n${known.text}`,
     onError: () => {},   // thrown below
   };
 
@@ -213,7 +218,7 @@ export async function answer(o: { calls: Calls; about?: Call; turns: ChatTurn[];
     return !!text.trim();
   }
 
-  if (!await write(streamText({ ...settings, messages: asked, tools: toolsOf(o.calls, seen), stopWhen: isStepCount(MAX_STEPS) }))) {
+  if (!await write(streamText({ ...settings, messages: asked, tools: toolsOf(o.calls, seen, known.whole ? o.about : undefined), stopWhen: isStepCount(MAX_STEPS) }))) {
     // It went on looking, or ended without a word: asked to answer from what was found, with nothing left to look with.
     restart();
     const notes = [...new Set(found)].join("\n\n").slice(0, WHOLE_CHARS);
