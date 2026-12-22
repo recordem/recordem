@@ -383,11 +383,15 @@ fn step(app: &AppHandle) -> Step {
         Step::SignIn
     } else if !c.onboarded || !can_record(app) {
         Step::Permissions
-    } else if !app.state::<Shared>().models_ready.load(Ordering::Relaxed) {
+    } else if !models_ready(app) {
         Step::Models
     } else {
         Step::Ready
     }
+}
+
+pub(crate) fn models_ready(app: &AppHandle) -> bool {
+    app.state::<Shared>().models_ready.load(Ordering::Relaxed)
 }
 
 pub(crate) fn ready(app: &AppHandle) -> bool {

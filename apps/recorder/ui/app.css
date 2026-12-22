@@ -81,17 +81,21 @@ body.float { background: transparent; height: auto; overflow: hidden; }
 .rc .bar i { display: block; height: 100%; border-radius: 6px; background: var(--ok-fill); transition: width 0.4s linear; }
 
 /* The first setup takes the whole window */
-.rc .setup { height: 100vh; overflow-y: auto; display: grid; justify-items: center; align-content: safe center; padding: var(--space-8) var(--space-6); font-size: var(--text-md); line-height: var(--lh-md); }
-.rc .setup > div { width: 100%; max-width: 400px; display: grid; gap: var(--space-5); }
+.rc .setup { height: 100vh; display: grid; grid-template-rows: minmax(0, 1fr) auto; font-size: var(--text-md); line-height: var(--lh-md); }
+.rc .setup-main { overflow-y: auto; display: grid; justify-items: center; align-content: safe center; padding: var(--space-8) var(--space-6) var(--space-4); }
+.rc .setup-main > div { width: 100%; max-width: 440px; display: grid; gap: var(--space-5); }
 .rc .setup h1 { font-size: var(--title-md); line-height: var(--lh-title-md); letter-spacing: var(--track-title); font-weight: var(--weight-bold); text-wrap: balance; }
 .rc .setup .mark { width: 44px; height: 44px; }
-.rc .setup .points { list-style: none; display: grid; gap: var(--space-3); }
-.rc .setup .points span { display: block; color: var(--text-2); font-size: 14px; line-height: 20px; }
-.rc .setup .acts { display: grid; gap: var(--space-2); justify-items: start; }
-.rc .setup .btn-lg { border-radius: var(--radius-sm); min-height: 40px; }
-.rc .steps { display: flex; gap: var(--space-1); }
-.rc .steps i { width: 28px; height: 4px; border-radius: 4px; background: var(--surface-3); }
-.rc .steps i.on { background: var(--rec-fill); }
+.rc .setup .setting:not(.stack) { flex-wrap: nowrap; }
+.rc .setup .setting > .btn, .rc .setup .setting > .badge { flex: none; }
+.rc .setup .setting.waits .lab { opacity: 0.5; }
+.rc .setup details > summary { color: var(--text-2); font-size: var(--text-sm); font-weight: var(--weight-medium); }
+.rc .setup-foot { display: flex; align-items: center; gap: var(--space-4); min-height: 84px; padding: var(--space-4) var(--space-6) var(--space-5); }
+.rc .setup-foot .hint { margin-right: auto; }
+.rc .setup .btn-lg { min-height: 40px; }
+.rc .dots { display: flex; gap: var(--space-1h); }
+.rc .dots i { width: 7px; height: 7px; border-radius: 50%; background: var(--line-strong); }
+.rc .dots i.on { background: var(--text); }
 
 /* Dictation's pill: the window is larger than it, for its shadow */
 body.foot { background: transparent; overflow: hidden; display: grid; place-items: center; height: 100vh; }

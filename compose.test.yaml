@@ -102,6 +102,7 @@ services:
     network_mode: service:postgres
     ipc: host
     environment: { CI: "1" }
+    volumes: ["./apps/recorder/ui:/e2e/recorder-ui:ro"] # the Mac app's pages (tests/setup.spec.ts)
 
   # A browser on the same localhost as the app, for `playwright-cli attach` or anything that speaks CDP (bin/verify up).
   browser:

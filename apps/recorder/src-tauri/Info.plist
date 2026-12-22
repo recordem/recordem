@@ -3,7 +3,7 @@
 <plist version="1.0">
   <dict>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Your voice in a call: the audio and the transcript go to your Recordem server. What you dictate stays on this Mac.</string>
+    <string>Your voice in a call: the audio and the transcript go to your Recordem server. What you dictate goes there too, unless you turn that off.</string>
     <key>NSAudioCaptureUsageDescription</key>
     <string>The other people in a call: the audio and the transcript go to your Recordem server.</string>
     <key>NSLocalNetworkUsageDescription</key>

@@ -1,5 +1,5 @@
 /* What macOS shows when it asks. Info.plist has the English ones too, for other languages. */
-"NSMicrophoneUsageDescription" = "Tu voz en la llamada: el audio y la transcripción van a tu servidor de Recordem. Lo que dictas se queda en esta Mac.";
+"NSMicrophoneUsageDescription" = "Tu voz en la llamada: el audio y la transcripción van a tu servidor de Recordem. Lo que dictas también va, a menos que lo desactives.";
 "NSAudioCaptureUsageDescription" = "Las demás personas de la llamada: el audio y la transcripción van a tu servidor de Recordem.";
 "NSLocalNetworkUsageDescription" = "Se conecta a tu servidor de Recordem cuando está en tu red local.";
 "NSAppleEventsUsageDescription" = "Lee el enlace de la pestaña de la reunión, para que la grabación quede en la reunión correcta.";

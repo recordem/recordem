@@ -290,7 +290,8 @@ impl Desk {
             windows::make_pill(&self.app);
         }
         // Loaded while dictation is on (some hundred MB), so a phrase comes back in a moment; let go when it's off.
-        let model = usable.then(|| c.asr_live.clone());
+        // Turned on in the first setup, it may still be downloading: settled again when it is here.
+        let model = (usable && crate::models_ready(&self.app)).then(|| c.asr_live.clone());
         if model != self.ready
             && let Ok(e) = crate::engine(&self.app)
         {
