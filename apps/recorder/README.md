@@ -62,6 +62,10 @@ speak in turns, and the engine has to notice the call, hear it and name who spok
 profiles. When Meet changes, a new snapshot in `crates/scrape/fixtures` is the new lab. Nobody may be connected through Screen
 Sharing: macOS then stops drawing windows, and the reader sees an old screen.
 
+**A real Google Meet, on its own** (`lab/call.mjs`): a signed-in browser makes the call and talks, the throwaway Mac joins and records,
+and the recording is checked: noticed, one recording, sound whenever someone is shown speaking, the words said. It takes two Google
+sign-ins, done once by a person. Run it for 10 minutes or more: what broke there (macOS's tap going deaf to Chrome) took 5 to 8.
+
 **Evaluating a change without a call** (`engine/src/eval.rs`): calls go through the live draft, the diarization and
 the pass after the call, and come out with times, voices found, repeated lines, and against a reference DER (who
 spoke when) and WER (what was said). A fixture is a folder laid out like a recording (`mic.wav`, `system.wav`, plus
