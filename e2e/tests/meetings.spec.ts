@@ -14,6 +14,14 @@ test("a recorded call shows up by itself, with its notes and who said what", { t
   await expect(page.locator(".transcript li")).toContainText(["Let's start", "Ana Souza", "Speaker 2", "Speaker 3"]);
 });
 
+test("a time past the first hour stays on one line", async ({ page, user }) => {
+  await user.recorded({ title: "Long call", minutes: 80, said: [["me", "Hello."], ["Ana Souza", "See you next week.", 4739]] });
+  await page.getByRole("link", { name: "Long call" }).click();
+  const lines = async (time: string) => page.locator(".transcript").getByRole("button", { name: time, exact: true }).evaluate((b) => { const r = document.createRange(); r.selectNodeContents(b); return r.getClientRects().length; });
+  await expect(page.locator(".transcript .at")).toHaveText(["0:00", "1:18:59"]);
+  expect(await lines("1:18:59")).toBe(1);
+});
+
 test("a line's time plays the call from there", async ({ page, user }) => {
   await user.recorded(CALL);
   await page.getByRole("link", { name: "Weekly sync" }).click();

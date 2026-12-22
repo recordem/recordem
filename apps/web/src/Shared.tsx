@@ -2,7 +2,7 @@
 import type { components } from "@recordem/sdk";
 import { Icon, Logo, Timeline, voices, type Track } from "@recordem/ui";
 import { useEffect, useMemo, useState } from "react";
-import { clock, duration, isVoice, speakerName } from "./format";
+import { clock, linesClass, duration, isVoice, speakerName } from "./format";
 import { Loading } from "./Frame";
 import { useT } from "./i18n";
 import { NotesView } from "./NotesView";
@@ -65,7 +65,7 @@ export function SharedPage({ token }: { token: string }) {
               <>
                 <Timeline t={t} tracks={tracks} total={Math.max(1, ...m.transcript.lines.map((l) => l.end_ms))} picked={person} onPick={(k) => setPerson((p) => (p === k ? null : k))} />
                 {person && <p className="only"><span className="t2 sm">{t("only_person", { name: of(person)?.name ?? "" })}</span><button className="link sm" onClick={() => setPerson(null)}>{t("show_all")}</button></p>}
-                <ol className="lines transcript" aria-label={t("transcript")}>
+                <ol className={`${linesClass(m.transcript.lines)} transcript`} aria-label={t("transcript")}>
                   {m.transcript.lines.filter((l) => !person || l.person === person).map((l, i, ls) => (
                     <li key={i} className={`line ${of(l.person)?.voice ?? ""}${ls[i - 1]?.person === l.person ? " cont" : ""}`}>
                       {ls[i - 1]?.person !== l.person && <span className="who">{of(l.person)?.name}</span>}

@@ -140,8 +140,9 @@
 /* A line of the transcript */
 .rc .lines { list-style: none; display: grid; gap: var(--space-1); }
 .rc .line { display: grid; grid-template-columns: 44px minmax(0, 1fr); column-gap: var(--space-3); padding: var(--space-2); border-radius: var(--radius-sm); }
+.rc .lines.hours .line { grid-template-columns: 56px minmax(0, 1fr); }   /* "1:18:59" */
 .rc .line .who { grid-column: 2; font-size: var(--text-sm); line-height: var(--lh-sm); font-weight: var(--weight-bold); color: var(--v); }
-.rc .line .at { grid-column: 1; grid-row: 2; align-self: start; line-height: var(--lh-md); border: 0; background: none; padding: 0; text-align: left; color: var(--text-2); font-size: var(--text-sm); }
+.rc .line .at { grid-column: 1; grid-row: 2; align-self: start; line-height: var(--lh-md); border: 0; background: none; padding: 0; text-align: left; color: var(--text-2); font-size: var(--text-sm); white-space: nowrap; }
 .rc .line .at:hover { color: var(--text); text-decoration: underline; }
 .rc .line p { grid-column: 2; grid-row: 2; }
 .rc .line.is-now { background: var(--now); }

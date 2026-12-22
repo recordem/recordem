@@ -7,7 +7,7 @@ import { Fragment, useCallback, useEffect, useRef, useState, type ReactNode } fr
 import { createPortal } from "react-dom";
 import { api } from "./api";
 import { ask, forget, onChats, useChat } from "./chats";
-import { clock, speakerName } from "./format";
+import { clock, linesClass, speakerName } from "./format";
 import { useT } from "./i18n";
 import { link, list, navigate } from "./router";
 
@@ -196,7 +196,7 @@ export function Source({ cite, onClose }: { cite: Citation; onClose: () => void 
         <button className="btn btn-ghost btn-icon btn-sm" aria-label={t("close")} onClick={onClose}><Icon name="close" /></button>
       </header>
       {i >= 0 && (
-        <ol className="lines">
+        <ol className={linesClass(segs.slice(from, i + 3))}>
           {segs.slice(from, i + 3).map((s, j) => (
             <li key={j} className={`line${from + j === i ? " is-now" : ""}`}>
               <span className="who">{speakerName(t, s, segs, script!.speakers)}</span><span className="at">{clock(s.start_ms)}</span><p>{s.text}</p>

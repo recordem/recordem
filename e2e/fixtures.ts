@@ -5,7 +5,7 @@ import { randomUUID } from "node:crypto";
 export const PASSWORD = "e2e-password-1";
 
 type Dictated = { text: string; app?: string | null; language?: string; at?: string; duration_ms?: number; audio?: boolean };
-type Call = { title?: string | null; said?: [who: string, text: string][]; minutes?: number; at?: string; app?: string; live?: boolean };
+type Call = { title?: string | null; said?: [who: string, text: string, at?: number][]; minutes?: number; at?: string; app?: string; live?: boolean };
 export type User = {
   email: string;
   /** A call the recorder sent (recorder.js). */

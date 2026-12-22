@@ -1,5 +1,5 @@
 // The recorder's part, for tests in the browser, on a signed-in page. `await recorded({ title, said: [["Ana Souza", "Hi"],
-// ["me", "Hello"]] })` is a call that ended: who said what, a line every 5 s. Resolves with its ids once the notes are written.
+// ["me", "Hello"]] })` is a call that ended: who said what, a line every 5 s (or at the second given third). Resolves with its ids once the notes are written.
 // A name ending in "?" is a voice the call app couldn't name. Also: minutes, at (when it started), app, live (it goes on, until `await finished()`).
 const SILENCE = "ZkxhQ4AAACJAAEAAAAALAAANAfQA8AAHUwCrqrfAf8Xf2T5SA4TfwF6a//jkCABHAAAA5kr/+OQIAUAAAACKMv/45AgCSQAAAD66//jkCANOAAAAUsL/+OQIBFsAAADXr//45AgFXAAAALvX//jkCAZVAAAAD1//+OQIB1IAAABjJ//45AgIfwAAAIWA//jkCAl4AAAA6fj/+OQICnEAAABdcP/45AgLdgAAADEI//jkCAxjAAAAtGX/+OQIDWQAAADYHf/45AgObQAAAGyV//jkCA9qAAAAAO3/+OQIEDcAAAAh3v/45AgRMAAAAE2m//jkCBI5AAAA+S7/+OQIEz4AAACVVv/45AgUKwAAABA7//jkCBUsAAAAfEP/+OQIFiUAAADIy//45AgXIgAAAKSz//jkCBgPAAAAQhT/+OQIGQgAAAAubP/45AgaAQAAAJrk//jkCBsGAAAA9pz/+OQIHBMAAABz8f/4dAgdEv8oAAAADx4="; // a minute, FLAC
 window.recorded = async ({ title = null, said = [], minutes = 30, at = new Date(Date.now() - minutes * 60_000), app = "google_meet", live = false } = {}) => {
@@ -15,7 +15,7 @@ window.recorded = async ({ title = null, said = [], minutes = 30, at = new Date(
 
   const voices = [...new Set(said.map(([who]) => who).filter((who) => who !== "me"))];
   const label = (who) => (who === "me" ? "mic" : `system:${voices.indexOf(who) + 1}`);
-  const segments = said.map(([who, text], i) => ({ start_ms: i * 5000, end_ms: i * 5000 + 4000, channel: who === "me" ? "mic" : "system", speaker: label(who), text }));
+  const segments = said.map(([who, text, at], i) => ({ start_ms: (at ?? i * 5) * 1000, end_ms: (at ?? i * 5) * 1000 + 4000, channel: who === "me" ? "mic" : "system", speaker: label(who), text }));
   const people = [...voices.map((v) => ({ name: v.replace(/\?$/, ""), speaking: false })), { name: "Me Myself", speaking: false, self: true }];
   const speakers = [{ label: "mic", name: "Me Myself", source: "platform" }, ...voices.filter((v) => !v.endsWith("?")).map((v) => ({ label: label(v), name: v, source: "platform", confidence: 0.9 }))];
   await call("POST", `/recordings/${id}/live`, { from: 0, segments, speakers, participants: { t_ms: 0, visible: true, people } });

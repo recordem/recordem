@@ -307,7 +307,7 @@ export function mount(app: OpenAPIHono<Env>, db: Db) {
       .where(eq(meetings.id, r.meetingId));
     await publish(a.workspace, { type: "transcript.final", meeting_id: r.meetingId, recording_id: r.id, data: {} });
     await uploaded(r.id);
-    return c.json(transcriptView(t), 200);
+    return c.json(transcriptView(t, r.attendees), 200);
   });
 
   app.openapi(routes.nameSpeaker, async (c) => {
@@ -326,14 +326,14 @@ export function mount(app: OpenAPIHono<Env>, db: Db) {
       return row;
     });
     await publish(a.workspace, { type: "transcript.speakers", meeting_id: r.meetingId, recording_id: r.id, data: { speakers: u.speakers } });
-    return c.json(transcriptView(u), 200);
+    return c.json(transcriptView(u, r.attendees), 200);
   });
 
   app.openapi(routes.getTranscript, async (c) => {
     const r = await recording(c.get("actor"), c.req.valid("param").id);
     const [t] = await db.select().from(transcripts).where(eq(transcripts.recordingId, r.id));
     if (!t) throw notFound("transcript");
-    return c.json(transcriptView(t), 200);
+    return c.json(transcriptView(t, r.attendees), 200);
   });
 
   app.openapi(routes.getNotes, async (c) => {

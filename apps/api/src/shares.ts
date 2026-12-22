@@ -6,7 +6,7 @@ import { meetings, notes, recordings, shares, transcripts, type Db } from "@reco
 import { and, eq } from "drizzle-orm";
 import { randomBytes } from "node:crypto";
 import type { Actor, Env } from "./auth";
-import { notesView } from "./views";
+import { notesView, people as voicesOf } from "./views";
 
 const view = (s: typeof shares.$inferSelect) => ({ recording_id: s.recordingId, token: s.token, transcript: s.transcript, created_at: s.createdAt.toISOString() });
 const notFound = (what: string) => ({ error: "not_found", message: `${what} not found` });
@@ -56,7 +56,7 @@ export function mountShares(app: OpenAPIHono<Env>, db: Db) {
     if (!row) return c.json(notFound("link"), 404);
     const speakers = row.t?.speakers ?? [];
     const { summary, action_items, topics, language } = notesView(row.notes, speakers);
-    const lines = (row.t?.segments ?? []).map((s) => ({ start_ms: s.start_ms, end_ms: s.end_ms, person: s.channel === "mic" ? "mic" : s.speaker ?? "system", text: s.text }));
+    const lines = voicesOf(row.t?.segments ?? [], speakers, row.recording.attendees).map((s) => ({ start_ms: s.start_ms, end_ms: s.end_ms, person: s.channel === "mic" ? "mic" : s.speaker ?? "system", text: s.text }));
     const people = [...new Set(lines.map((l) => l.person))].map((key) => ({ key, name: speakers.find((s) => s.label === key)?.name ?? null }));
     return c.json({
       title: row.title, starts_at: row.recording.startedAt.toISOString(), ends_at: row.recording.endedAt?.toISOString() ?? null,

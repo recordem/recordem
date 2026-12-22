@@ -16,17 +16,20 @@ export const clock = (ms: number) => {
   return `${h ? `${h}:${String(m).padStart(2, "0")}` : m}:${String(r).padStart(2, "0")}`;
 };
 
+/** The class of a list of lines: a time past the first hour ("1:18:59") needs a wider column. */
+export const linesClass = (lines: { start_ms: number }[]) => (lines.some((l) => l.start_ms >= 3_600_000) ? "lines hours" : "lines");
+
 /** Which voice a line is of: "mic", "system:1", or "system" when the other side wasn't told apart. */
 export const voiceOf = (s: Pick<Segment, "channel" | "speaker">) => (s.channel === "mic" ? "mic" : s.speaker ?? "system");
 
-/** "You" for the recorder's own mic; the other side by name when the voice has one, else "Them" when it is one voice,
- * numbered when several. */
+/** "You" for the recorder's own mic; the other side by name when the voice has one, else "Them" when it is one voice
+ * or it couldn't be told whose it is, numbered when several. */
 export function speakerName(t: Translator["t"], s: Pick<Segment, "channel" | "speaker">, all: Pick<Segment, "channel" | "speaker">[], names: Pick<SpeakerName, "label" | "name">[] = []) {
   if (s.channel === "mic") return t("you");
   const named = names.find((n) => n.label === s.speaker);
   if (named) return named.name;
   const voices = new Set(all.filter((x) => x.channel === "system").map((x) => x.speaker ?? "system"));
-  return voices.size <= 1 ? t("them") : t("speaker_n", { n: (s.speaker ?? "").split(":")[1] ?? "?" });
+  return voices.size <= 1 || !s.speaker || s.speaker === "system" ? t("them") : t("speaker_n", { n: (s.speaker ?? "").split(":")[1] ?? "?" });
 }
 
 /** Who took an action item: kept by name, or as a voice nobody had named ("system:1"). */

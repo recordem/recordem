@@ -7,7 +7,7 @@ import { api } from "./api";
 import { MeetingChat, placeOf } from "./Chat";
 import { useCanAsk } from "./chats";
 import { subject } from "./auth";
-import { callApp, clock, duration, isVoice, meetingName, speakerName, voiceOf } from "./format";
+import { callApp, clock, linesClass, duration, isVoice, meetingName, speakerName, voiceOf } from "./format";
 import { Frame, Loading } from "./Frame";
 import { useT } from "./i18n";
 import { NotesView, notesText, type Owner } from "./NotesView";
@@ -372,7 +372,7 @@ function RecordingView({ rec, title, onChange, onNotes, jump, details, onCloseDe
       {details && <Details rec={rec} t={t} notes={notes} onClose={onCloseDetails} />}
       {missing && !live && <p className="t2">{say("no_transcript")}</p>}
       {person && <p className="only"><span className="t2 sm">{say("only_person", { name: tracks.find((x) => x.key === person)?.name ?? "" })}</span><button className="link sm" onClick={() => setPerson(null)}>{say("show_all")}</button></p>}
-      <ol className="lines transcript">
+      <ol className={`${linesClass(segs)} transcript`}>
         {turns(segs.map((s, i) => ({ s, i })).filter(({ s }) => !person || voiceOf(s) === person), (s) => speakerName(say, s, segs, names)).map(({ s, i, who, same, asides }) => {
           const nameable = s.channel === "system" && !!s.speaker && !live;
           return (
