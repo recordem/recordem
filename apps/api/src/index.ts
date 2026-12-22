@@ -6,6 +6,7 @@ import { and, desc, eq, gte, lt, or } from "drizzle-orm";
 import { cors } from "hono/cors";
 import { HTTPException } from "hono/http-exception";
 import { authenticate, requireScopes, type Env } from "./auth";
+import { canAsk, mountChats } from "./ask/chats";
 import { mountCredentials } from "./credentials";
 import { mountDictations } from "./dictations";
 import { healthz } from "./health";
@@ -44,7 +45,7 @@ for (const r of Object.values(routes)) if ("x-scopes" in r) app.on(r.method.toUp
 
 app.openapi(routes.getMe, (c) => {
   const a = c.get("actor");
-  return c.json({ subject: a.subject, workspace: a.workspace, scopes: [...a.scopes], client: a.client, machine: a.machine }, 200);
+  return c.json({ subject: a.subject, workspace: a.workspace, scopes: [...a.scopes], client: a.client, machine: a.machine, can_ask: canAsk(a) }, 200);
 });
 
 // Cursor: "<starts_at ISO>|<id>" of the last item, matching the (workspace, starts_at desc, id desc) index.
@@ -74,6 +75,7 @@ mountShares(app, db);
 mountWebhooks(app, db);
 mountCredentials(app);
 mountDictations(app, db);
+mountChats(app, db);
 
 app.onError((e, c) => (e instanceof HTTPException ? e.getResponse() : (console.error(e), c.json({ error: "server_error", message: "unexpected error" }, 500))));
 

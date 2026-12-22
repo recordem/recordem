@@ -296,6 +296,292 @@
           "source"
         ]
       },
+      "AskEvent": {
+        "oneOf": [
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "step"
+                ]
+              },
+              "step": {
+                "$ref": "#/components/schemas/ChatStep"
+              }
+            },
+            "required": [
+              "type",
+              "step"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "text"
+                ]
+              },
+              "text": {
+                "type": "string",
+                "description": "The next piece of the answer"
+              }
+            },
+            "required": [
+              "type",
+              "text"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "cite"
+                ]
+              },
+              "citation": {
+                "$ref": "#/components/schemas/Citation"
+              }
+            },
+            "required": [
+              "type",
+              "citation"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "clear"
+                ]
+              }
+            },
+            "required": [
+              "type"
+            ],
+            "description": "Forget the text so far: it went on looking"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "type": {
+                "type": "string",
+                "enum": [
+                  "end"
+                ]
+              },
+              "turn": {
+                "$ref": "#/components/schemas/ChatTurn"
+              }
+            },
+            "required": [
+              "type",
+              "turn"
+            ],
+            "description": "The last one: the turn as it was kept, done or failed"
+          }
+        ]
+      },
+      "ChatStep": {
+        "type": "object",
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "search",
+              "read",
+              "list",
+              "tasks"
+            ],
+            "description": "search: words looked for in every call; read: a call's notes or transcript; list: calls by date; tasks: action items"
+          },
+          "query": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The words, for search"
+          },
+          "meeting": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              }
+            },
+            "required": [
+              "id",
+              "title"
+            ],
+            "description": "The meeting, for read"
+          }
+        },
+        "required": [
+          "kind",
+          "query",
+          "meeting"
+        ]
+      },
+      "Citation": {
+        "type": "object",
+        "properties": {
+          "n": {
+            "type": "integer",
+            "description": "The answer says [^n] where it relies on this"
+          },
+          "meeting": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string",
+                "format": "uuid"
+              },
+              "title": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "starts_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            },
+            "required": [
+              "id",
+              "title",
+              "starts_at"
+            ]
+          },
+          "recording_id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "start_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "The line of its transcript that starts here; null: the recording's notes"
+          }
+        },
+        "required": [
+          "n",
+          "meeting",
+          "recording_id",
+          "start_ms"
+        ]
+      },
+      "ChatTurn": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "question": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "answering",
+              "done",
+              "failed"
+            ]
+          },
+          "answer": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Plain Markdown (paragraphs, lists, bold), with [^n] where it cites citation n"
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ChatStep"
+            }
+          },
+          "citations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Citation"
+            }
+          },
+          "during_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "description": "Asked while the call went on: how far into it"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "question",
+          "status",
+          "answer",
+          "steps",
+          "citations",
+          "during_ms",
+          "created_at"
+        ]
+      },
+      "Ask": {
+        "type": "object",
+        "properties": {
+          "chat_id": {
+            "type": "string",
+            "format": "uuid",
+            "description": "Chosen by the caller: a new one starts a conversation, one of the caller's goes on with it"
+          },
+          "meeting_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "Ask about this meeting (going on or finished); only read when the conversation starts"
+          },
+          "question": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2000
+          },
+          "time_zone": {
+            "type": "string",
+            "maxLength": 60,
+            "description": "Of who asks, for \"yesterday\" and the times in the answer; default UTC",
+            "example": "America/Sao_Paulo"
+          }
+        },
+        "required": [
+          "chat_id",
+          "question"
+        ]
+      },
       "CreatedApiKey": {
         "allOf": [
           {
@@ -927,6 +1213,63 @@
           "events"
         ]
       },
+      "ChatDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Chat"
+          },
+          {
+            "type": "object",
+            "properties": {
+              "turns": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ChatTurn"
+                }
+              }
+            },
+            "required": [
+              "turns"
+            ]
+          }
+        ]
+      },
+      "Chat": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "meeting_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "uuid",
+            "description": "The meeting it is about; null: all of them"
+          },
+          "title": {
+            "type": "string",
+            "description": "Its first question"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        },
+        "required": [
+          "id",
+          "meeting_id",
+          "title",
+          "created_at",
+          "updated_at"
+        ]
+      },
       "Dictation": {
         "type": "object",
         "properties": {
@@ -1054,6 +1397,10 @@
           "machine": {
             "type": "boolean",
             "description": "An API key or a client_credentials client: a backend, not a person"
+          },
+          "can_ask": {
+            "type": "boolean",
+            "description": "Questions about meetings can be asked (ask): the server has a language model, and this is a person"
           }
         },
         "required": [
@@ -1061,7 +1408,8 @@
           "workspace",
           "scopes",
           "client",
-          "machine"
+          "machine",
+          "can_ask"
         ]
       },
       "MeetingDetail": {
@@ -2007,6 +2355,113 @@
         }
       }
     },
+    "/v1/ask": {
+      "post": {
+        "operationId": "ask",
+        "tags": [
+          "chats"
+        ],
+        "summary": "Ask your meetings something",
+        "description": "A language model searches and reads the workspace's calls and answers, citing the lines it relied on. The answer comes as server-sent events; it is finished and kept (getChat) even if the caller goes away. For people, not machine credentials.",
+        "security": [
+          {
+            "oauth2": [
+              "meetings:read",
+              "transcripts:read",
+              "meetings:write"
+            ]
+          }
+        ],
+        "x-scopes": [
+          "meetings:read",
+          "transcripts:read",
+          "meetings:write"
+        ],
+        "x-upload": false,
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Ask"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Events, until `end`",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/AskEvent"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token lacks a required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found in this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The conversation's last question is still being answered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "Too many questions in the last hour",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "This server has no language model",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/api-keys": {
       "post": {
         "operationId": "createApiKey",
@@ -2441,6 +2896,145 @@
           },
           "403": {
             "description": "Token lacks a required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/v1/chats/{id}": {
+      "delete": {
+        "operationId": "deleteChat",
+        "tags": [
+          "chats"
+        ],
+        "summary": "Delete a conversation",
+        "security": [
+          {
+            "oauth2": [
+              "meetings:write"
+            ]
+          }
+        ],
+        "x-scopes": [
+          "meetings:write"
+        ],
+        "x-upload": false,
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token lacks a required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found in this workspace",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "operationId": "getChat",
+        "tags": [
+          "chats"
+        ],
+        "summary": "A conversation, with its questions and answers",
+        "security": [
+          {
+            "oauth2": [
+              "meetings:read",
+              "transcripts:read"
+            ]
+          }
+        ],
+        "x-scopes": [
+          "meetings:read",
+          "transcripts:read"
+        ],
+        "x-upload": false,
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true,
+            "name": "id",
+            "in": "path"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The conversation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ChatDetail"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token lacks a required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found in this workspace",
             "content": {
               "application/json": {
                 "schema": {
@@ -4097,6 +4691,112 @@
         }
       }
     },
+    "/v1/chats": {
+      "get": {
+        "operationId": "listChats",
+        "tags": [
+          "chats"
+        ],
+        "summary": "Your conversations with your meetings, the last one asked first",
+        "description": "Only the caller's own. Without `meeting_id`, the ones about every meeting; with it, the ones about that one.",
+        "security": [
+          {
+            "oauth2": [
+              "meetings:read",
+              "transcripts:read"
+            ]
+          }
+        ],
+        "x-scopes": [
+          "meetings:read",
+          "transcripts:read"
+        ],
+        "x-upload": false,
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": false,
+            "name": "meeting_id",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "description": "`next` from the previous page"
+            },
+            "required": false,
+            "description": "`next` from the previous page",
+            "name": "cursor",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of conversations",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Chat"
+                      }
+                    },
+                    "next": {
+                      "type": [
+                        "string",
+                        "null"
+                      ],
+                      "description": "Cursor for the next page; null at the end"
+                    }
+                  },
+                  "required": [
+                    "items",
+                    "next"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing or invalid token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Token lacks a required scope",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/v1/dictations": {
       "get": {
         "operationId": "listDictations",
@@ -4104,7 +4804,7 @@
           "dictations"
         ],
         "summary": "Your dictations, newest first",
-        "description": "Only the caller's own. With `q`, only those whose text has every word (whole words, any language, case-insensitive; \"quoted words\" as a phrase, -word excludes).",
+        "description": "Only the caller's own. With `q`, only those whose text has every word (matched as in `search`; \"quoted words\" as a phrase, -word excludes).",
         "security": [
           {
             "oauth2": [
@@ -4983,7 +5683,7 @@
           "meetings"
         ],
         "summary": "Find what was said or noted, and meetings by title or by who was in them",
-        "description": "Full-text search over the workspace's meeting notes, transcripts (live and final), meeting titles and attendees, best match first: titles, then notes, then transcript lines, then attendees. Words match whole, in any language, case-insensitive; accents count (\"reunião\" ≠ \"reuniao\"). A transcript (or a recording's notes) matches when it has every word; within it, each line (or part of the notes) with any of them is a hit, those with all of them first. Hits are lines and parts, not meetings: several can come from one meeting.",
+        "description": "Full-text search over the workspace's meeting notes, transcripts (live and final), meeting titles and attendees, best match first: titles, then notes, then transcript lines, then attendees. Words match in any language, without case or accents (\"reuniao\" finds \"reunião\"), and from their start when they have 4 letters or more (\"preço\" finds \"preços\"). A transcript (or a recording's notes) matches when it has every word; within it, each line (or part of the notes) with any of them is a hit, those with all of them first. Hits are lines and parts, not meetings: several can come from one meeting.",
         "security": [
           {
             "oauth2": [

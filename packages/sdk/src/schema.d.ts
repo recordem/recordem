@@ -24,6 +24,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/ask": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ask your meetings something
+         * @description A language model searches and reads the workspace's calls and answers, citing the lines it relied on. The answer comes as server-sent events; it is finished and kept (getChat) even if the caller goes away. For people, not machine credentials.
+         */
+        post: operations["ask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/api-keys": {
         parameters: {
             query?: never;
@@ -102,6 +122,24 @@ export interface paths {
          */
         post: operations["createWebhook"];
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/v1/chats/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** A conversation, with its questions and answers */
+        get: operations["getChat"];
+        put?: never;
+        post?: never;
+        /** Delete a conversation */
+        delete: operations["deleteChat"];
         options?: never;
         head?: never;
         patch?: never;
@@ -388,6 +426,26 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/v1/chats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Your conversations with your meetings, the last one asked first
+         * @description Only the caller's own. Without `meeting_id`, the ones about every meeting; with it, the ones about that one.
+         */
+        get: operations["listChats"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/v1/dictations": {
         parameters: {
             query?: never;
@@ -397,7 +455,7 @@ export interface paths {
         };
         /**
          * Your dictations, newest first
-         * @description Only the caller's own. With `q`, only those whose text has every word (whole words, any language, case-insensitive; "quoted words" as a phrase, -word excludes).
+         * @description Only the caller's own. With `q`, only those whose text has every word (matched as in `search`; "quoted words" as a phrase, -word excludes).
          */
         get: operations["listDictations"];
         put?: never;
@@ -594,7 +652,7 @@ export interface paths {
         };
         /**
          * Find what was said or noted, and meetings by title or by who was in them
-         * @description Full-text search over the workspace's meeting notes, transcripts (live and final), meeting titles and attendees, best match first: titles, then notes, then transcript lines, then attendees. Words match whole, in any language, case-insensitive; accents count ("reunião" ≠ "reuniao"). A transcript (or a recording's notes) matches when it has every word; within it, each line (or part of the notes) with any of them is a hit, those with all of them first. Hits are lines and parts, not meetings: several can come from one meeting.
+         * @description Full-text search over the workspace's meeting notes, transcripts (live and final), meeting titles and attendees, best match first: titles, then notes, then transcript lines, then attendees. Words match in any language, without case or accents ("reuniao" finds "reunião"), and from their start when they have 4 letters or more ("preço" finds "preços"). A transcript (or a recording's notes) matches when it has every word; within it, each line (or part of the notes) with any of them is a hit, those with all of them first. Hits are lines and parts, not meetings: several can come from one meeting.
          */
         get: operations["search"];
         put?: never;
@@ -722,6 +780,90 @@ export interface components {
             source: "platform" | "llm" | "user";
             /** @description How sure the source is, 0–1; none for user */
             confidence?: number | null;
+        };
+        AskEvent: {
+            /** @enum {string} */
+            type: "step";
+            step: components["schemas"]["ChatStep"];
+        } | {
+            /** @enum {string} */
+            type: "text";
+            /** @description The next piece of the answer */
+            text: string;
+        } | {
+            /** @enum {string} */
+            type: "cite";
+            citation: components["schemas"]["Citation"];
+        } | {
+            /** @enum {string} */
+            type: "clear";
+        } | {
+            /** @enum {string} */
+            type: "end";
+            turn: components["schemas"]["ChatTurn"];
+        };
+        ChatStep: {
+            /**
+             * @description search: words looked for in every call; read: a call's notes or transcript; list: calls by date; tasks: action items
+             * @enum {string}
+             */
+            kind: "search" | "read" | "list" | "tasks";
+            /** @description The words, for search */
+            query: string | null;
+            /** @description The meeting, for read */
+            meeting: {
+                /** Format: uuid */
+                id: string;
+                title: string | null;
+            } | null;
+        };
+        Citation: {
+            /** @description The answer says [^n] where it relies on this */
+            n: number;
+            meeting: {
+                /** Format: uuid */
+                id: string;
+                title: string | null;
+                /** Format: date-time */
+                starts_at: string;
+            };
+            /** Format: uuid */
+            recording_id: string;
+            /** @description The line of its transcript that starts here; null: the recording's notes */
+            start_ms: number | null;
+        };
+        ChatTurn: {
+            /** Format: uuid */
+            id: string;
+            question: string;
+            /** @enum {string} */
+            status: "answering" | "done" | "failed";
+            /** @description Plain Markdown (paragraphs, lists, bold), with [^n] where it cites citation n */
+            answer: string | null;
+            steps: components["schemas"]["ChatStep"][];
+            citations: components["schemas"]["Citation"][];
+            /** @description Asked while the call went on: how far into it */
+            during_ms: number | null;
+            /** Format: date-time */
+            created_at: string;
+        };
+        Ask: {
+            /**
+             * Format: uuid
+             * @description Chosen by the caller: a new one starts a conversation, one of the caller's goes on with it
+             */
+            chat_id: string;
+            /**
+             * Format: uuid
+             * @description Ask about this meeting (going on or finished); only read when the conversation starts
+             */
+            meeting_id?: string | null;
+            question: string;
+            /**
+             * @description Of who asks, for "yesterday" and the times in the answer; default UTC
+             * @example America/Sao_Paulo
+             */
+            time_zone?: string;
         };
         CreatedApiKey: components["schemas"]["ApiKey"] & {
             /** @description Shown once. Send it as `Authorization: Bearer rk_live_…` */
@@ -902,6 +1044,24 @@ export interface components {
             /** @description Which event types it gets */
             events: ("recording.created" | "recording.started" | "recording.ended" | "recording.uploaded" | "recording.failed" | "recording.stop_requested" | "recording.deleted" | "meeting.updated" | "meeting.deleted" | "transcript.live" | "transcript.final" | "transcript.speakers" | "participants.updated" | "track.ready" | "notes.ready")[];
         };
+        ChatDetail: components["schemas"]["Chat"] & {
+            turns: components["schemas"]["ChatTurn"][];
+        };
+        Chat: {
+            /** Format: uuid */
+            id: string;
+            /**
+             * Format: uuid
+             * @description The meeting it is about; null: all of them
+             */
+            meeting_id: string | null;
+            /** @description Its first question */
+            title: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
         Dictation: {
             /** Format: uuid */
             id: string;
@@ -946,6 +1106,8 @@ export interface components {
             client: string | null;
             /** @description An API key or a client_credentials client: a backend, not a person */
             machine: boolean;
+            /** @description Questions about meetings can be asked (ask): the server has a language model, and this is a person */
+            can_ask: boolean;
         };
         MeetingDetail: components["schemas"]["Meeting"] & {
             recordings: components["schemas"]["Recording"][];
@@ -1268,6 +1430,84 @@ export interface operations {
             };
         };
     };
+    ask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["Ask"];
+            };
+        };
+        responses: {
+            /** @description Events, until `end` */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": components["schemas"]["AskEvent"];
+                };
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Token lacks a required scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not found in this workspace */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The conversation's last question is still being answered */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Too many questions in the last hour */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description This server has no language model */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     listApiKeys: {
         parameters: {
             query?: never;
@@ -1556,6 +1796,102 @@ export interface operations {
             };
             /** @description Token lacks a required scope */
             403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getChat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The conversation */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatDetail"];
+                };
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Token lacks a required scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not found in this workspace */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteChat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Token lacks a required scope */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Not found in this workspace */
+            404: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -2645,6 +2981,53 @@ export interface operations {
             };
             /** @description Not found in this workspace */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listChats: {
+        parameters: {
+            query?: {
+                meeting_id?: string;
+                limit?: number;
+                /** @description `next` from the previous page */
+                cursor?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description A page of conversations */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Chat"][];
+                        /** @description Cursor for the next page; null at the end */
+                        next: string | null;
+                    };
+                };
+            };
+            /** @description Missing or invalid token */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Token lacks a required scope */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };

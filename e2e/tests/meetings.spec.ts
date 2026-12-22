@@ -42,7 +42,7 @@ test("renames a meeting, and the list follows", async ({ page, user }) => {
   await user.recorded(CALL);
   await page.getByRole("link", { name: "Weekly sync" }).click();
   await page.getByRole("heading", { name: "Weekly sync" }).click();
-  await page.getByRole("textbox").fill("Release plan");
+  await page.getByRole("textbox", { name: "Rename" }).fill("Release plan");
   await page.keyboard.press("Enter");
   await page.getByRole("link", { name: "All meetings" }).click();
   await expect(page.getByRole("link", { name: "Release plan" })).toBeVisible();
@@ -265,15 +265,15 @@ test("a call whose recorder went silent stops being live in a list left open", a
 test("finds what was said, and opens the meeting there", async ({ page, user }) => {
   await user.recorded({ ...CALL, at: monthsAgo(1, 10) });
   await user.recorded({ title: "Another talk", said: [["me", "Nothing to see here."]] });
-  await page.getByRole("textbox", { name: "Search your meetings" }).fill("friday");
+  await page.getByRole("textbox", { name: "Search or ask your meetings" }).fill("friday");
   const hit = page.locator(".hit").filter({ hasText: "0:05" });
   await expect(hit.locator("mark")).toHaveText("Friday");
   await expect(page.getByText("Another talk")).toHaveCount(0);
   await hit.click();
   await expect(page.locator(".transcript li.is-now")).toContainText("I'll publish it on Friday.");
   await page.goBack();
-  await expect(page.getByRole("textbox", { name: "Search your meetings" })).toHaveValue("friday");
-  await page.getByRole("textbox", { name: "Search your meetings" }).fill("zebra");
+  await expect(page.getByRole("textbox", { name: "Search or ask your meetings" })).toHaveValue("friday");
+  await page.getByRole("textbox", { name: "Search or ask your meetings" }).fill("zebra");
   await expect(page.getByText('Nothing found for "zebra"')).toBeVisible();
   await page.getByRole("button", { name: "Clear search" }).click();
   await expect(page.getByRole("link", { name: "Another talk" })).toBeVisible();
@@ -322,7 +322,7 @@ test("a recording without a transcript can still be played", async ({ page, user
 test("a search opens the moment also when the audio comes later, and a short answer inside someone's line", async ({ page, user }) => {
   await user.recorded({ title: "Weekly sync", said: [["Ana Souza", "The review is done and I will explain why."], ["me", "Perfect, zebra."], ["Ana Souza", "So we publish on Friday."]] });
   await page.route("**/tracks/*/url", async (route) => { await page.locator(".transcript li").first().waitFor(); await route.continue(); });
-  await page.getByRole("textbox", { name: "Search your meetings" }).fill("zebra");
+  await page.getByRole("textbox", { name: "Search or ask your meetings" }).fill("zebra");
   await page.locator(".hit").filter({ hasText: "0:05" }).click();
   await expect(page.locator(".transcript li.is-now")).toContainText("zebra");
   await expect.poll(() => page.locator("audio").evaluate((a: HTMLAudioElement) => a.currentTime)).toBeGreaterThanOrEqual(5);

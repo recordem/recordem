@@ -6,7 +6,7 @@
 //   bun scripts/client.ts
 const SPEC = new URL("../../contract/openapi.json", import.meta.url);
 const OUT = new URL("../src/client.ts", import.meta.url);
-const CUSTOM = new Set(["stream"]);   // written by hand in index.ts
+const CUSTOM = new Set(["stream", "ask"]);   // written by hand in index.ts
 
 type Schema = { $ref?: string };
 type Op = {

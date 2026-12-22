@@ -1,7 +1,7 @@
 // Every route of the API. apps/api implements them; nothing else is served under /v1.
 import { createRoute, z } from "@hono/zod-openapi";
 import {
-  ApiKey, ContextRequest, CreateApiKey, CreatedApiKey, CreatedMachineClient, CreatedRecording, CreatedWebhook, CreateMachineClient, CreateRecording, CreateWebhook, Dictation, DictationAudioUrl, MachineClient, PutDictation, ReportFailure, ErrorBody, FinalTranscript, LiveAck, LiveBatch, Match, Me, Meeting, MeetingDetail, NameSpeaker, Notes, Page,
+  ApiKey, Ask, AskEvent, Chat, ChatDetail, ContextRequest, CreateApiKey, CreatedApiKey, CreatedMachineClient, CreatedRecording, CreatedWebhook, CreateMachineClient, CreateRecording, CreateWebhook, Dictation, DictationAudioUrl, MachineClient, PutDictation, ReportFailure, ErrorBody, FinalTranscript, LiveAck, LiveBatch, Match, Me, Meeting, MeetingDetail, NameSpeaker, Notes, Page,
   ReaderProfiles, Recording, SearchHit, StreamEvent, Transcript, Track, TrackUrl, UpdateMeeting, MoveRecording, PutShare, Share, Shared, WebhookEndpoint,
 } from "./schemas";
 import type { Scope } from "./scopes";
@@ -39,7 +39,7 @@ export const listMeetings = createRoute({
 export const search = createRoute({
   method: "get", path: "/v1/search", operationId: "search", tags: ["meetings"],
   summary: "Find what was said or noted, and meetings by title or by who was in them",
-  description: "Full-text search over the workspace's meeting notes, transcripts (live and final), meeting titles and attendees, best match first: titles, then notes, then transcript lines, then attendees. Words match whole, in any language, case-insensitive; accents count (\"reunião\" ≠ \"reuniao\"). A transcript (or a recording's notes) matches when it has every word; within it, each line (or part of the notes) with any of them is a hit, those with all of them first. Hits are lines and parts, not meetings: several can come from one meeting.",
+  description: "Full-text search over the workspace's meeting notes, transcripts (live and final), meeting titles and attendees, best match first: titles, then notes, then transcript lines, then attendees. Words match in any language, without case or accents (\"reuniao\" finds \"reunião\"), and from their start when they have 4 letters or more (\"preço\" finds \"preços\"). A transcript (or a recording's notes) matches when it has every word; within it, each line (or part of the notes) with any of them is a hit, those with all of them first. Hits are lines and parts, not meetings: several can come from one meeting.",
   ...needs("meetings:read", "transcripts:read"),
   request: {
     query: z.object({
@@ -336,7 +336,7 @@ const dictationAudio = { ...audio, "audio/wav": { schema: z.string().openapi({ f
 export const listDictations = createRoute({
   method: "get", path: "/v1/dictations", operationId: "listDictations", tags: ["dictations"],
   summary: "Your dictations, newest first",
-  description: "Only the caller's own. With `q`, only those whose text has every word (whole words, any language, case-insensitive; \"quoted words\" as a phrase, -word excludes).",
+  description: "Only the caller's own. With `q`, only those whose text has every word (matched as in `search`; \"quoted words\" as a phrase, -word excludes).",
   ...needs("meetings:read", "transcripts:read"),
   request: {
     query: z.object({
@@ -387,4 +387,48 @@ export const deleteDictation = createRoute({
   ...needs("meetings:write"),
   request: { params: id },
   responses: { 204: { description: "Deleted, with its audio" }, ...errors, ...notFound },
+});
+
+export const listChats = createRoute({
+  method: "get", path: "/v1/chats", operationId: "listChats", tags: ["chats"],
+  summary: "Your conversations with your meetings, the last one asked first",
+  description: "Only the caller's own. Without `meeting_id`, the ones about every meeting; with it, the ones about that one.",
+  ...needs("meetings:read", "transcripts:read"),
+  request: {
+    query: z.object({
+      meeting_id: z.string().uuid().optional(),
+      limit: z.coerce.number().int().min(1).max(100).default(20),
+      cursor: z.string().optional().openapi({ description: "`next` from the previous page" }),
+    }),
+  },
+  responses: { 200: json(Page(Chat), "A page of conversations"), ...errors },
+});
+
+export const getChat = createRoute({
+  method: "get", path: "/v1/chats/{id}", operationId: "getChat", tags: ["chats"],
+  summary: "A conversation, with its questions and answers", ...needs("meetings:read", "transcripts:read"),
+  request: { params: id },
+  responses: { 200: json(ChatDetail, "The conversation"), ...errors, ...notFound },
+});
+
+export const deleteChat = createRoute({
+  method: "delete", path: "/v1/chats/{id}", operationId: "deleteChat", tags: ["chats"],
+  summary: "Delete a conversation", ...needs("meetings:write"),
+  request: { params: id },
+  responses: { 204: { description: "Deleted" }, ...errors, ...notFound },
+});
+
+export const ask = createRoute({
+  method: "post", path: "/v1/ask", operationId: "ask", tags: ["chats"],
+  summary: "Ask your meetings something",
+  description: "A language model searches and reads the workspace's calls and answers, citing the lines it relied on. The answer comes as server-sent events; it is finished and kept (getChat) even if the caller goes away. For people, not machine credentials.",
+  ...needs("meetings:read", "transcripts:read", "meetings:write"),
+  request: body(Ask),
+  responses: {
+    200: { content: { "text/event-stream": { schema: AskEvent } }, description: "Events, until `end`" },
+    409: json(ErrorBody, "The conversation's last question is still being answered"),
+    429: json(ErrorBody, "Too many questions in the last hour"),
+    503: json(ErrorBody, "This server has no language model"),
+    ...errors, ...notFound,
+  },
 });

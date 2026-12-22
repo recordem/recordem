@@ -10,6 +10,12 @@ export class RecordemError extends Error {
   }
 }
 
+/** What an answer that isn't a 2xx says. */
+export async function errorOf(res: Response) {
+  const e = await res.json().catch(() => null) as { error?: string; message?: string } | null;
+  return new RecordemError(res.status, e?.error ?? `http_${res.status}`, e?.message ?? res.statusText);
+}
+
 export type Call = <T>(method: string, path: string, as: "json" | "blob" | "none", query?: object,
   body?: unknown, type?: string) => Promise<T>;
 
@@ -26,10 +32,7 @@ export function caller(baseUrl: string, token: () => Promise<string> | string, f
       },
       body: body === undefined ? undefined : binary ? (body as BodyInit) : JSON.stringify(body),
     });
-    if (!res.ok) {
-      const e = await res.json().catch(() => null) as { error?: string; message?: string } | null;
-      throw new RecordemError(res.status, e?.error ?? `http_${res.status}`, e?.message ?? res.statusText);
-    }
+    if (!res.ok) throw await errorOf(res);
     if (as === "none" || res.status === 204) return undefined as never;
     return (as === "blob" ? res.blob() : res.json()) as never;
   };

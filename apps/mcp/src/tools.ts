@@ -39,7 +39,7 @@ export function tools(api: Client) {
 
   server.registerTool("search_transcripts", {
     title: "Search meetings",
-    description: "Full-text search over the user's meetings: their notes (summary, action items, topics), everything said in them, meeting titles and attendee names. Best match first: titles, then notes, then transcript lines. Each hit says where it came from (notes or transcript), with its meeting (title, date, id) and recording id; a transcript hit also has its speaker and time in the recording. Words match whole and exactly (no stemming, accents count): try variants or the other language (meetings mix English and Portuguese) when nothing comes back.",
+    description: "Full-text search over the user's meetings: their notes (summary, action items, topics), everything said in them, meeting titles and attendee names. Best match first: titles, then notes, then transcript lines. Each hit says where it came from (notes or transcript), with its meeting (title, date, id) and recording id; a transcript hit also has its speaker and time in the recording. Accents and plurals don't matter, and a word of four letters or more also finds longer ones that start with it; meanings aren't searched: try synonyms or the other language (meetings mix English and Portuguese) when nothing comes back.",
     inputSchema: {
       query: z.string().min(1).max(500).describe('Words to find. "quoted words" match as a phrase, -word excludes a word, `or` between words matches either'),
       from: datetime.optional().describe("Only meetings starting at or after this time (ISO 8601 with offset)"),
@@ -130,7 +130,7 @@ export function tools(api: Client) {
 
   server.registerTool("list_dictations", {
     title: "List or search dictations",
-    description: "What the user dictated on their Mac, newest first: each with when, how long, the app it was typed into, its language and its whole text. With a query, only those whose text has every word (whole words, accents count; try the other language when nothing comes back). Only the user's own.",
+    description: "What the user dictated on their Mac, newest first: each with when, how long, the app it was typed into, its language and its whole text. With a query, only those whose text has every word (accents and plurals don't matter; try a synonym or the other language when nothing comes back). Only the user's own.",
     inputSchema: {
       query: z.string().min(1).max(500).optional().describe('Words the text must have. "quoted words" match as a phrase, -word excludes a word'),
       from: datetime.optional().describe("Dictated at or after this time (ISO 8601 with offset)"),

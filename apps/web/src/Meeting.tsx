@@ -1,9 +1,11 @@
 // A meeting: its recording's notes and transcript with names on the voices, a player where a line's time seeks to it,
 // and, while the call goes on, the transcript growing live over the event stream.
-import { RecordemError, type MeetingDetail, type Notes, type Participants, type Recording, type Segment, type SpeakerName, type Transcript } from "@recordem/sdk";
+import { RecordemError, type Citation, type MeetingDetail, type Notes, type Participants, type Recording, type Segment, type SpeakerName, type Transcript } from "@recordem/sdk";
 import { Icon, Timeline, voices, type Track } from "@recordem/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
+import { MeetingChat, placeOf } from "./Chat";
+import { useCanAsk } from "./chats";
 import { subject } from "./auth";
 import { callApp, clock, duration, isVoice, meetingName, speakerName, voiceOf } from "./format";
 import { Frame, Loading } from "./Frame";
@@ -25,6 +27,13 @@ export function MeetingPage({ id }: { id: string }) {
   const closeDetails = useCallback(() => setDetails(false), []);
   const [notes, setNotes] = useState<string | null>(null);   // as text, once there are any: what Copy notes copies
   const [sharing, setSharing] = useState(false);
+  // The conversation beside it: open where there is room, until it is closed; then closed for the next meetings too.
+  const canAsk = useCanAsk();
+  const [asking, setAsking] = useState(() => matchMedia("(min-width: 1100px)").matches && localStorage.getItem("recordem.ask") !== "closed");
+  const opened = useRef(false);   // by hand, just now: ready to type
+  const showAsk = useCallback((on: boolean) => { opened.current = on; setAsking(on); localStorage.setItem("recordem.ask", on ? "open" : "closed"); }, []);
+  const closeAsk = useCallback(() => showAsk(false), [showAsk]);
+  const [jump, setJump] = useState<{ at: number } | null>(null);   // a new object each time: the same line can be asked for again
 
   const load = useCallback(async () => {
     await api.meetings.get(id).then(setMeeting, (e: Error) => setError(e.message));
@@ -54,8 +63,19 @@ export function MeetingPage({ id }: { id: string }) {
   if (!meeting) return <Frame><Loading /></Frame>;
   const rec = meeting.recordings.find((r) => r.id === pick) ?? meeting.recordings.at(-1);
 
+  const live = !!rec && (!rec.ended_at || rec.transcript === "live");
+  const panel = !!canAsk && asking && !!rec && rec.transcript !== "none";
+  const onCite = (c: Citation) => {
+    if (matchMedia("(max-width: 900px)").matches) setAsking(false);
+    if (c.meeting.id !== id) return navigate(placeOf(c));
+    setPick(c.recording_id);
+    if (c.start_ms !== null) setJump({ at: c.start_ms });
+    else scrollTo({ top: 0, behavior: "smooth" });
+  };
+
   return (
     <Frame>
+      <div className={panel ? "beside" : undefined}>
       <main className="meeting">
         <div className="meeting-head">
           <div>
@@ -63,6 +83,7 @@ export function MeetingPage({ id }: { id: string }) {
             <p>{[tr.day(meeting.starts_at), tr.time(meeting.starts_at), duration(meeting.starts_at, meeting.ends_at), callApp(meeting.call_key)].filter(Boolean).join(", ")}</p>
           </div>
           <div className="acts">
+            {canAsk && !panel && rec && rec.transcript !== "none" && <button className="btn" onClick={() => showAsk(true)}><Icon name="spark" />{t("ask")}</button>}
             {notes && <CopyButton text={notes} label={t("copy_notes")} />}
             {rec?.owner === subject() && <button className="btn btn-primary" onClick={() => setSharing(true)}><Icon name="share" />{t("share")}</button>}
             <Menu label={t("meeting_actions")}>
@@ -93,10 +114,12 @@ export function MeetingPage({ id }: { id: string }) {
           </div>
         )}
         {rec
-          ? <RecordingView key={rec.id} rec={rec} title={meetingName(tr, meeting)} onChange={load} onNotes={setNotes} details={details} onCloseDetails={closeDetails} />
+          ? <RecordingView key={rec.id} rec={rec} title={meetingName(tr, meeting)} onChange={load} onNotes={setNotes} jump={jump} details={details} onCloseDetails={closeDetails} />
           : <p className="t2">{t("no_recording")}</p>}
         {sharing && rec && <ShareDialog recording={rec.id} onClose={() => setSharing(false)} />}
       </main>
+      {panel && <MeetingChat meeting={id} live={live} focus={opened.current} onCite={onCite} onClose={closeAsk} />}
+      </div>
     </Frame>
   );
 }
@@ -167,8 +190,8 @@ function Title({ meeting, editing, setEditing, onSaved }: {
   );
 }
 
-function RecordingView({ rec, title, onChange, onNotes, details, onCloseDetails }: {
-  rec: Recording; title: string; onChange: () => void; onNotes: (text: string | null) => void; details: boolean; onCloseDetails: () => void;
+function RecordingView({ rec, title, onChange, onNotes, jump, details, onCloseDetails }: {
+  rec: Recording; title: string; onChange: () => void; onNotes: (text: string | null) => void; jump: { at: number } | null; details: boolean; onCloseDetails: () => void;
 }) {
   const tr = useT(), { t: say } = tr;
   const [t, setT] = useState<Transcript | null>(null);
@@ -273,9 +296,11 @@ function RecordingView({ rec, title, onChange, onNotes, details, onCloseDetails 
     if (a) { a.currentTime = ms / 1000; void a.play().catch(() => {}); }
   };
   const toggle = () => { const a = audio.current; if (!a) return; if (a.paused) { setPlayed(true); void a.play().catch(() => {}); } else a.pause(); };
-  // The moment a search result is about: on screen, not played.
+  // The moment a search result, or an answer, is about: on screen, not played.
   const sought = useRef(wanted().recording === rec.id ? wanted().at : null);
+  const jumped = useRef<typeof jump>(null);
   useEffect(() => {
+    if (jump && jump !== jumped.current) { jumped.current = jump; sought.current = jump.at; setPerson(null); follow.current = false; }
     if (sought.current === null || !segs.length) return;
     const ms = sought.current, i = segs.findLastIndex((s) => s.start_ms <= ms);
     sought.current = null;
@@ -283,7 +308,7 @@ function RecordingView({ rec, title, onChange, onNotes, details, onCloseDetails 
     // The audio may come after the text: it starts from there when it does.
     if (audio.current) audio.current.currentTime = ms / 1000; else resume.current = { at: ms / 1000, playing: false };
     requestAnimationFrame(() => document.querySelector(`[data-line="${i}"]`)?.scrollIntoView({ block: "center" }));
-  }, [segs]);
+  }, [segs, jump]);
   const stop = async () => { setStopping(true); await api.recordings.stop(rec.id).catch(() => setStopping(false)); };
   // A voice of the other side gets a name by hand; null takes it back to "Speaker N".
   const rename = async (label: string, name: string | null) => {

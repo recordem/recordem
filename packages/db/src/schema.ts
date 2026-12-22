@@ -64,9 +64,10 @@ export const transcripts = pgTable("transcripts", {
   speakers: jsonb("speakers").$type<SpeakerName[]>().notNull().default([]),   // names for the voices ("system:1" → …)
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
-  // Full-text search (/v1/search) over the words of its lines: 'simple', as calls mix languages. The api's search
-  // repeats this expression exactly, or the index isn't used.
-  index("transcripts_search").using("gin", sql`jsonb_to_tsvector('simple', jsonb_path_query_array(${t.segments}, '$[*].text'), '["string"]')`),
+  // Full-text search (/v1/search) over the words of its lines, by the configuration `recordem` (migration 0010): no
+  // stemming, as calls mix languages, and no accents. The api's search repeats this expression exactly, or the index
+  // isn't used.
+  index("transcripts_search").using("gin", sql`jsonb_to_tsvector('recordem', jsonb_path_query_array(${t.segments}, '$[*].text'), '["string"]')`),
 ]);
 
 export type ActionItem = { text: string; owner: string | null };
@@ -138,6 +139,41 @@ export const dictations = pgTable("dictations", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 }, (t) => [
   index("dictations_owner_started").on(t.workspaceId, t.owner, t.startedAt.desc(), t.id.desc()),
-  // Full-text search ('simple', like transcripts). The api's query repeats this expression exactly.
-  index("dictations_search").using("gin", sql`to_tsvector('simple', ${t.text})`),
+  // Full-text search (like transcripts). The api's query repeats this expression exactly.
+  index("dictations_search").using("gin", sql`to_tsvector('recordem', ${t.text})`),
 ]);
+
+/** What was looked at to answer a question: words searched for, a call read, or a list gone through. */
+export type ChatStep = { kind: "search" | "read" | "list" | "tasks"; query: string | null; meeting: { id: string; title: string | null } | null };
+/** Where something in an answer comes from; the answer's text says `[^n]` there. No start_ms: the call's notes. */
+export type Citation = { n: number; meeting: { id: string; title: string | null; starts_at: string }; recording_id: string; start_ms: number | null };
+
+/** A conversation with the person's meetings (apps/api/src/chats.ts): about all of them, or about one. Only its owner
+ * sees it, even in a shared workspace. Whoever asks picks the id. */
+export const chats = pgTable("chats", {
+  id: uuid("id").primaryKey(),
+  workspaceId: text("workspace_id").notNull(),
+  owner: text("owner").notNull(),
+  meetingId: uuid("meeting_id").references(() => meetings.id, { onDelete: "cascade" }),
+  title: text("title").notNull(),            // its first question
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("chats_owner_updated").on(t.workspaceId, t.owner, t.updatedAt.desc(), t.id.desc()), index("chats_meeting").on(t.meetingId)]);
+
+/** A question and its answer. No answer and no failure: it is being written. */
+export const chatTurns = pgTable("chat_turns", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  chatId: uuid("chat_id").notNull().references(() => chats.id, { onDelete: "cascade" }),
+  workspaceId: text("workspace_id").notNull(),
+  owner: text("owner").notNull(),
+  question: text("question").notNull(),
+  answer: text("answer"),
+  failed: boolean("failed").notNull().default(false),
+  steps: jsonb("steps").$type<ChatStep[]>().notNull().default([]),
+  citations: jsonb("citations").$type<Citation[]>().notNull().default([]),
+  duringMs: integer("during_ms"),            // asked while the call went on: when in it
+  model: text("model"),
+  usage: jsonb("usage"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+}, (t) => [index("chat_turns_chat").on(t.chatId, t.createdAt), index("chat_turns_owner").on(t.workspaceId, t.owner, t.createdAt)]);
+export type ChatTurn = typeof chatTurns.$inferSelect;

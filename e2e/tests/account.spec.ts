@@ -94,7 +94,7 @@ test("an hour later, with another tab open, a new title is kept", async ({ page,
   await other.getByRole("button", { name: "Previous month" }).click();
   await renewed;
   await page.getByRole("heading", { name: "Weekly sync" }).click();
-  await page.getByRole("textbox").fill("Release plan");
+  await page.getByRole("textbox", { name: "Rename" }).fill("Release plan");
   await page.keyboard.press("Enter");
   await expect(page.getByRole("heading", { name: "Release plan" })).toBeVisible();
 });

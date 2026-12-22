@@ -1,10 +1,12 @@
-// The timeline: a month calendar (days with meetings marked) next to the meetings of the month or of the picked day, or
-// what a search found.
+// The timeline: a month calendar (days with meetings marked) and the conversations, next to the meetings of the month or of
+// the picked day, what a search found, or a conversation (/ask/<id>).
 import type { Translator } from "@recordem/i18n";
-import type { components, Meeting } from "@recordem/sdk";
+import type { Citation, components, Meeting } from "@recordem/sdk";
 import { Icon } from "@recordem/ui";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "./api";
+import { Chats, HomeChat, placeOf, Source, useNarrow } from "./Chat";
+import { ask, useCanAsk } from "./chats";
 import { clock, dayKey, duration, meetingName, peopleLine } from "./format";
 import { Frame, Loading } from "./Frame";
 import { useT } from "./i18n";
@@ -27,7 +29,7 @@ async function monthMeetings(month: Date): Promise<Meeting[]> {
 
 export function Home() {
   const tr = useT(), { t } = tr;
-  usePath();   // back and forward change the address, and what is read from it below
+  const path = usePath();   // back and forward change the address, and what is read from it below
   // The month, or the day picked in it, and the search are in the address (?on=2026-12-04&q=…): back and reload keep them.
   const params = new URLSearchParams(location.search);
   const on = params.get("on")?.match(/^\d{4}-(0[1-9]|1[0-2])(-\d\d)?$/)?.[0] ?? dayKey(new Date()).slice(0, 7);
@@ -37,6 +39,17 @@ export function Home() {
   const picked = on.length > 7 ? on : null;
   const monthKey = on.slice(0, 7);
   const month = useMemo(() => new Date(`${monthKey}-01T00:00:00`), [monthKey]);
+  const canAsk = useCanAsk();
+  const chat = path.match(/^\/ask\/([0-9a-f-]{36})/)?.[1] ?? null;
+  const [cite, setCite] = useState<Citation | null>(null);
+  const narrow = useNarrow();
+  useEffect(() => setCite(null), [chat]);
+  // Without a question, an empty conversation, which suggests some.
+  const start = (question: string) => {
+    const id = crypto.randomUUID();
+    if (question) void ask(id, question);
+    navigate(`/ask/${id}`);
+  };
   const [items, setItems] = useState<Meeting[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Calls that started or ended, and when: newer than the list, which says which ones were live when it was read.
@@ -93,15 +106,18 @@ export function Home() {
 
   return (
     <Frame back={false}>
-      <div className="home">
-        <aside>
+      <div className={`home${chat ? " talking" : ""}${chat && cite ? " citing" : ""}`}>
+        <aside className="home-side">
           <Calendar month={month} counts={byDay} picked={picked} tr={tr}
             onMonth={(d) => show({ on: dayKey(d).slice(0, 7), q: "" })}
             onPick={(k) => show({ on: k === picked ? monthKey : k, q: "" })} />
+          {canAsk && <Chats current={chat} />}
         </aside>
-        <main>
-          <SearchBox value={q} onChange={(q) => show({ q })} />
-          {q ? <Results q={q} /> : (
+        {chat && <main><HomeChat id={chat} open={cite} onCite={(c) => (narrow || c.start_ms === null ? navigate(placeOf(c)) : setCite(c))} /></main>}
+        {chat && cite && <Source cite={cite} onClose={() => setCite(null)} />}
+        {!chat && <main>
+          <SearchBox value={q} onChange={(q) => show({ q })} onAsk={canAsk ? start : undefined} placeholder={canAsk ? t("ask_search") : undefined} />
+          {q ? <Results q={q} canAsk={!!canAsk} /> : (
             <div className="days">
               {error && <p className="notice error">{error}</p>}
               {!items && !error && <Loading />}
@@ -135,14 +151,14 @@ export function Home() {
               ))}
             </div>
           )}
-        </main>
+        </main>}
       </div>
     </Frame>
   );
 }
 
-/** Searches a moment after the last key, and at once on Enter. */
-export function SearchBox({ value, placeholder, onChange }: { value: string; placeholder?: string; onChange: (q: string) => void }) {
+/** Searches a moment after the last key. Enter asks it as a question, where that can be done; else it searches at once. */
+export function SearchBox({ value, placeholder, onChange, onAsk }: { value: string; placeholder?: string; onChange: (q: string) => void; onAsk?: (q: string) => void }) {
   const { t } = useT();
   const [text, setText] = useState(value);
   const sent = useRef(value);
@@ -153,18 +169,23 @@ export function SearchBox({ value, placeholder, onChange }: { value: string; pla
     const timer = setTimeout(() => send(text.trim()), 250);
     return () => clearTimeout(timer);
   });
+  // The page to come back to is the list, not a search for a question.
+  const askIt = () => { setText(""); send(""); onAsk!(text.trim()); };
   return (
-    <form className="search" role="search" onSubmit={(e) => { e.preventDefault(); send(text.trim()); }}>
+    <form className={`search${onAsk ? " asks" : ""}`} role="search" onSubmit={(e) => { e.preventDefault(); if (onAsk && text.trim()) askIt(); else send(text.trim()); }}>
       <Icon name="search" />
-      <input className="input" type="text" value={text} maxLength={500} placeholder={placeholder ?? t("search")} aria-label={placeholder ?? t("search")} enterKeyHint="search"
+      <input className="input" type="text" value={text} maxLength={500} placeholder={placeholder ?? t("search")} aria-label={placeholder ?? t("search")} enterKeyHint={onAsk ? "go" : "search"}
         onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Escape") { setText(""); send(""); } }} />
+      <span className="acts">
       {text && <button type="button" className="btn btn-ghost btn-icon btn-sm" aria-label={t("search_clear")} onClick={() => { setText(""); send(""); }}><Icon name="close" /></button>}
+      {onAsk && <button type="button" className="btn btn-primary ask" onClick={askIt}><Icon name="spark" /><span>{t("ask")}</span></button>}
+      </span>
     </form>
   );
 }
 
 /** Hits grouped by meeting, in the order the first of each came. */
-function Results({ q }: { q: string }) {
+function Results({ q, canAsk }: { q: string; canAsk: boolean }) {
   const tr = useT(), { t, tn } = tr;
   const [found, setFound] = useState<{ q: string; hits: Hit[]; next: string | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -182,7 +203,7 @@ function Results({ q }: { q: string }) {
   };
   if (error) return <p className="notice error">{error}</p>;
   if (!found) return <Loading />;
-  if (!found.hits.length) return <div className="empty"><b>{t("search_none", { q: found.q })}</b><p>{t("search_none_sub")}</p></div>;
+  if (!found.hits.length) return <div className="empty"><b>{t("search_none", { q: found.q })}</b><p>{t(canAsk ? "ask_none_sub" : "search_none_sub")}</p></div>;
   const groups = new Map<string, Hit[]>();
   for (const h of found.hits) groups.set(h.meeting.id, [...(groups.get(h.meeting.id) ?? []), h]);
   return (
@@ -210,11 +231,19 @@ function Results({ q }: { q: string }) {
   );
 }
 
+const ACCENTED: Record<string, string> = { a: "[aàáâãäå]", c: "[cç]", e: "[eèéêë]", i: "[iìíîï]", n: "[nñ]", o: "[oòóôõö]", u: "[uùúûü]", y: "[yýÿ]" };
+
 /** The words searched for, marked; a long text is cut around the first one. */
 export function Marked({ text, q }: { text: string; q: string }) {
   const words = [...new Set(q.match(/[\p{L}\p{N}]+/gu) ?? [])].sort((a, b) => b.length - a.length);
   if (!words.length) return text;
-  const re = new RegExp(`(?<![\\p{L}\\p{N}])(${words.join("|")})(?![\\p{L}\\p{N}])`, "giu");
+  // As the search matches them: any accent, and from 4 letters on the start of a word, without a final "s".
+  const loose = words.map((w) => {
+    const letters = [...w.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase()], long = letters.length >= 4;
+    if (letters.length >= 5 && letters.at(-1) === "s") letters.pop();
+    return letters.map((l) => ACCENTED[l] ?? l).join("") + (long ? "[\\p{L}\\p{N}]*" : "");
+  });
+  const re = new RegExp(`(?<![\\p{L}\\p{N}])(${loose.join("|")})(?![\\p{L}\\p{N}])`, "giu");
   const at = text.search(re);
   const from = at > 90 ? text.lastIndexOf(" ", at - 60) + 1 : 0;
   const cut = text.slice(from, from + 220);

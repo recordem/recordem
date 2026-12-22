@@ -14,6 +14,14 @@ export const operationsOf = (call: Call) => ({
     /** Revoke an API key. Refused everywhere within a minute (the api keeps a verified key for up to 60 s). */
     revoke: (id: string) => call<void>("DELETE", `/v1/api-keys/${encodeURIComponent(id)}`, "none"),
   },
+  chats: {
+    /** Delete a conversation */
+    delete: (id: string) => call<void>("DELETE", `/v1/chats/${encodeURIComponent(id)}`, "none"),
+    /** A conversation, with its questions and answers */
+    get: (id: string) => call<Schemas["ChatDetail"]>("GET", `/v1/chats/${encodeURIComponent(id)}`, "json"),
+    /** Your conversations with your meetings, the last one asked first. Only the caller's own. Without `meeting_id`, the ones about every meeting; with it, the ones about that one. */
+    list: (query?: NonNullable<operations["listChats"]["parameters"]["query"]>) => call<operations["listChats"]["responses"][200]["content"]["application/json"]>("GET", `/v1/chats`, "json", query),
+  },
   dictations: {
     /** Delete a dictation. With its audio. */
     delete: (id: string) => call<void>("DELETE", `/v1/dictations/${encodeURIComponent(id)}`, "none"),
@@ -21,7 +29,7 @@ export const operationsOf = (call: Call) => ({
     get: (id: string) => call<Schemas["Dictation"]>("GET", `/v1/dictations/${encodeURIComponent(id)}`, "json"),
     /** A short-lived URL for a dictation's audio. For players that can't send a token (an <audio> element). 404 when only the text was sent. */
     getDictationAudioUrl: (id: string) => call<Schemas["DictationAudioUrl"]>("GET", `/v1/dictations/${encodeURIComponent(id)}/audio/url`, "json"),
-    /** Your dictations, newest first. Only the caller's own. With `q`, only those whose text has every word (whole words, any language, case-insensitive; "quoted words" as a phrase, -word excludes). */
+    /** Your dictations, newest first. Only the caller's own. With `q`, only those whose text has every word (matched as in `search`; "quoted words" as a phrase, -word excludes). */
     list: (query?: NonNullable<operations["listDictations"]["parameters"]["query"]>) => call<operations["listDictations"]["responses"][200]["content"]["application/json"]>("GET", `/v1/dictations`, "json", query),
     /** Keep a dictation. The Mac app picks the id, so sending it again changes nothing new. Only its owner can send it again. */
     put: (id: string, body: Schemas["PutDictation"]) => call<Schemas["Dictation"]>("PUT", `/v1/dictations/${encodeURIComponent(id)}`, "json", undefined, body),
@@ -92,7 +100,7 @@ export const operationsOf = (call: Call) => ({
     /** Ask the recorder to stop. The recorder reads it in its next live batch answer (`stop: true`). An upload token may ask it for its own recording. */
     stop: (id: string) => call<Schemas["Recording"]>("POST", `/v1/recordings/${encodeURIComponent(id)}/stop`, "json"),
   },
-  /** Find what was said or noted, and meetings by title or by who was in them. Full-text search over the workspace's meeting notes, transcripts (live and final), meeting titles and attendees, best match first: titles, then notes, then transcript lines, then attendees. Words match whole, in any language, case-insensitive; accents count ("reunião" ≠ "reuniao"). A transcript (or a recording's notes) matches when it has every word; within it, each line (or part of the notes) with any of them is a hit, those with all of them first. Hits are lines and parts, not meetings: several can come from one meeting. */
+  /** Find what was said or noted, and meetings by title or by who was in them. Full-text search over the workspace's meeting notes, transcripts (live and final), meeting titles and attendees, best match first: titles, then notes, then transcript lines, then attendees. Words match in any language, without case or accents ("reuniao" finds "reunião"), and from their start when they have 4 letters or more ("preço" finds "preços"). A transcript (or a recording's notes) matches when it has every word; within it, each line (or part of the notes) with any of them is a hit, those with all of them first. Hits are lines and parts, not meetings: several can come from one meeting. */
   search: (query: NonNullable<operations["search"]["parameters"]["query"]>) => call<operations["search"]["responses"][200]["content"]["application/json"]>("GET", `/v1/search`, "json", query),
   /** What a link shows. Public: the link is the permission. */
   shared: (token: string) => call<Schemas["Shared"]>("GET", `/v1/shared/${encodeURIComponent(token)}`, "json"),

@@ -7,7 +7,9 @@ OpenAPI contract that every client (web, CLI, MCP, SDK, integrations) is a thin 
 
 ```
 apps/auth/          identity provider: better-auth, organizations (= workspaces), OAuth 2.1 provider, JWKS
-apps/api/           Hono + @hono/zod-openapi: REST (/v1) and SSE (/v1/stream); verifies tokens, never logs anyone in
+apps/api/           Hono + @hono/zod-openapi: REST (/v1) and SSE (/v1/stream); verifies tokens, never logs anyone in. src/ask/ answers
+                    questions about the meetings; evals/ checks it on made-up calls (`bun evals/run.ts`): run it before and after
+                    changing its prompt, tools or model
 apps/worker/        BullMQ workers: webhook delivery; meeting notes from a language model (any OpenAI-compatible API)
 apps/web/           portal (Vite + React): calendar, meeting page, live transcript; a client of packages/sdk
 apps/site/          landing page at recordem.dev (Vite + React, prerendered to static HTML; `bun run --filter @recordem/site dev`)

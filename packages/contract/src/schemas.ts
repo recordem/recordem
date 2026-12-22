@@ -8,6 +8,7 @@ export const Me = z.object({
   scopes: z.array(z.string()),
   client: z.string().nullable().openapi({ description: "The OAuth client that obtained the token" }),
   machine: z.boolean().openapi({ description: "An API key or a client_credentials client: a backend, not a person" }),
+  can_ask: z.boolean().openapi({ description: "Questions about meetings can be asked (ask): the server has a language model, and this is a person" }),
 }).openapi("Me");
 
 export const Meeting = z.object({
@@ -251,6 +252,58 @@ export const PutDictation = z.object({
   model: z.string().max(100).nullish(),
   app: z.string().max(100).nullish(),
 }).openapi("PutDictation");
+
+/** What was looked at to answer. */
+export const ChatStep = z.object({
+  kind: z.enum(["search", "read", "list", "tasks"]).openapi({ description: "search: words looked for in every call; read: a call's notes or transcript; list: calls by date; tasks: action items" }),
+  query: z.string().nullable().openapi({ description: "The words, for search" }),
+  meeting: z.object({ id: z.string().uuid(), title: z.string().nullable() }).nullable().openapi({ description: "The meeting, for read" }),
+}).openapi("ChatStep");
+
+export const Citation = z.object({
+  n: z.number().int().openapi({ description: "The answer says [^n] where it relies on this" }),
+  meeting: z.object({ id: z.string().uuid(), title: z.string().nullable(), starts_at: datetime() }),
+  recording_id: z.string().uuid(),
+  start_ms: z.number().int().nullable().openapi({ description: "The line of its transcript that starts here; null: the recording's notes" }),
+}).openapi("Citation");
+
+export const ChatTurn = z.object({
+  id: z.string().uuid(),
+  question: z.string(),
+  status: z.enum(["answering", "done", "failed"]),
+  answer: z.string().nullable().openapi({ description: "Plain Markdown (paragraphs, lists, bold), with [^n] where it cites citation n" }),
+  steps: z.array(ChatStep),
+  citations: z.array(Citation),
+  during_ms: z.number().int().nullable().openapi({ description: "Asked while the call went on: how far into it" }),
+  created_at: datetime(),
+}).openapi("ChatTurn");
+
+/** A conversation with the caller's meetings; only its owner sees it. */
+export const Chat = z.object({
+  id: z.string().uuid(),
+  meeting_id: z.string().uuid().nullable().openapi({ description: "The meeting it is about; null: all of them" }),
+  title: z.string().openapi({ description: "Its first question" }),
+  created_at: datetime(),
+  updated_at: datetime(),
+}).openapi("Chat");
+
+export const ChatDetail = Chat.extend({ turns: z.array(ChatTurn) }).openapi("ChatDetail");
+
+export const Ask = z.object({
+  chat_id: z.string().uuid().openapi({ description: "Chosen by the caller: a new one starts a conversation, one of the caller's goes on with it" }),
+  meeting_id: z.string().uuid().nullish().openapi({ description: "Ask about this meeting (going on or finished); only read when the conversation starts" }),
+  question: z.string().trim().min(1).max(2000),
+  time_zone: z.string().max(60).optional().openapi({ description: "Of who asks, for \"yesterday\" and the times in the answer; default UTC", example: "America/Sao_Paulo" }),
+}).openapi("Ask");
+
+/** What the answer sends while it is written, as server-sent events (`data` holds one of these). */
+export const AskEvent = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("step"), step: ChatStep }),
+  z.object({ type: z.literal("text"), text: z.string().openapi({ description: "The next piece of the answer" }) }),
+  z.object({ type: z.literal("cite"), citation: Citation }),
+  z.object({ type: z.literal("clear") }).openapi({ description: "Forget the text so far: it went on looking" }),
+  z.object({ type: z.literal("end"), turn: ChatTurn }).openapi({ description: "The last one: the turn as it was kept, done or failed" }),
+]).openapi("AskEvent");
 
 export const DictationAudioUrl = TrackUrl.openapi("DictationAudioUrl");
 

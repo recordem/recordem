@@ -33,8 +33,8 @@ recordem transcript <id> --since 3:50 --until 6:30
 - **Notes first.** They answer "what was decided", "my action items", "what did we discuss" in a fraction of the
   text. Read the transcript only for exact quotes, who said what, or detail the notes leave out, and only around a
   hit (a minute before its time): an hour of call is ~1,000 lines.
-- **Search matches whole words exactly**: no stemming, accents count. Meetings mix languages (often English and
-  Portuguese): when nothing comes back, try fewer words, another form of the word, or the other language.
+- **Search finds words, not meanings.** Accents and plurals don't matter. Meetings mix languages (often English and
+  Portuguese): when nothing comes back, try fewer words, a synonym, or the other language.
 - **No notes yet** means the call is still recording, its transcript is being finished, or the notes come a minute
   later. The CLI says which; read the transcript meanwhile.
 - A meeting can have several recordings (one per person who recorded it); a meeting id reads all of them.

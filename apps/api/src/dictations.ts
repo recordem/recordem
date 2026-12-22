@@ -7,6 +7,7 @@ import { dictations, type Db } from "@recordem/db";
 import { and, desc, eq, gte, lt, or, sql } from "drizzle-orm";
 import { HTTPException } from "hono/http-exception";
 import type { Actor, Env } from "./auth";
+import { typed } from "./search";
 import { publicOrigin, storage } from "./storage";
 
 const notFound = () => new HTTPException(404, { res: Response.json({ error: "not_found", message: "dictation not found" }, { status: 404 }) });
@@ -42,7 +43,7 @@ export function mountDictations(app: OpenAPIHono<Env>, db: Db) {
         from ? gte(dictations.startedAt, new Date(from)) : undefined,
         to ? lt(dictations.startedAt, new Date(to)) : undefined,
         // The same expression as the index dictations_search, or it isn't used.
-        q ? sql`to_tsvector('simple', ${dictations.text}) @@ websearch_to_tsquery('simple', ${q})` : undefined,
+        q ? sql`to_tsvector('recordem', ${dictations.text}) @@ ${typed(q)}` : undefined,
         at && id ? or(lt(dictations.startedAt, new Date(at)), and(eq(dictations.startedAt, new Date(at)), lt(dictations.id, id))) : undefined))
       .orderBy(desc(dictations.startedAt), desc(dictations.id)).limit(limit + 1);
     const page = rows.slice(0, limit);
