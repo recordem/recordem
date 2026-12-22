@@ -55,7 +55,12 @@ staple "$APP"
 echo "→ disk image"
 ditto "$APP" "$OUT/stage/Recordem.app"
 swift "$SCRIPTS/applications-alias.swift" "$OUT/stage"   # an alias with the folder icon, not a bare symlink
-hdiutil create -volname "Recordem" -srcfolder "$OUT/stage" -ov -format UDZO "$DMG" >/dev/null
+# On a CI machine it fails now and then with "Resource busy" (something is still looking at the files): again, a little later.
+for try in 1 2 3 4 5; do
+  hdiutil create -volname "Recordem" -srcfolder "$OUT/stage" -ov -format UDZO "$DMG" >/dev/null && break
+  [ "$try" -lt 5 ] || exit 1
+  sleep $((try * 10))
+done
 codesign --sign "$IDENTITY" --timestamp "$DMG"
 notarize "$DMG"
 staple "$DMG"
