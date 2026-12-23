@@ -126,3 +126,29 @@ test("signing in as someone else leaves nothing of the first person in the other
   await expect(page.getByRole("link", { name: "Settings" })).toBeVisible();
   await expect(other.getByRole("link", { name: "Private talk" })).toHaveCount(0);
 });
+
+// A refresh the server answered but whose answer never arrived (the tab reloaded or the laptop slept mid-request): the
+// next one sends the same, already used refresh token. That must not end the session, nor the one on another device.
+test("a refresh sent twice keeps the person signed in, here and on another device", { tag: "@critical" }, async ({ page, user, browser }) => {
+  const other = await (await browser.newContext()).newPage();
+  await other.goto("/");
+  await other.getByRole("button", { name: "Sign in" }).click();
+  await other.getByLabel("Email").fill(user.email);
+  await other.getByLabel("Password").fill(PASSWORD);
+  await other.getByRole("button", { name: "Sign in" }).click();
+  await expect(other.getByRole("link", { name: "Settings" })).toBeVisible();
+
+  const refreshToken = (p: typeof page) => p.evaluate(() => JSON.parse(localStorage.getItem("recordem.tokens")!).refresh as string);
+  const refresh = (token: string) => page.request.post("http://localhost:39410/api/auth/oauth2/token", {
+    form: { grant_type: "refresh_token", refresh_token: token, client_id: "recordem-web", resource: "http://localhost:39411" },
+  });
+  const here = await refreshToken(page);
+  const lost = await refresh(here);
+  expect(lost.status(), await lost.text()).toBe(200);
+  const again = await refresh(here);
+  expect(again.status(), await again.text()).toBe(200);
+  expect((await again.json()).refresh_token).toBe((await lost.json()).refresh_token);
+
+  const there = await refresh(await refreshToken(other));
+  expect(there.status(), await there.text()).toBe(200);
+});

@@ -108,6 +108,10 @@ export const auth = betterAuth({
       // MCP clients (Claude…) and the CLI register themselves before anyone signs in.
       allowDynamicClientRegistration: true,
       allowUnauthenticatedClientRegistration: true,
+      // A refresh token works once, and one used again ends every sign-in of that app for that person, on every device.
+      // A refresh the server answered but whose answer never arrived (a reload or a sleeping laptop mid-request) sends
+      // the old one again: for a few minutes that gets the same answer back instead of signing the person out.
+      refreshTokenReuseInterval: 300,
       // A token acts in one workspace: the one active when the user authorized the client.
       postLogin: {
         page: "/select-workspace",
