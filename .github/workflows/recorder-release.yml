@@ -169,7 +169,7 @@ jobs:
             sleep 20
           done
           case "$state" in completed:success | completed:cancelled) ;; *) notready "deploy.yml of this commit didn't finish in 20 minutes (last: \`$state\`)." ;; esac
-          # 2. production runs this commit (ArgoCD synced), or a later one that contains it.
+          # 2. production runs this commit, or a later one that contains it.
           got=""
           while [ "$(date +%s)" -lt "$deadline" ]; do
             got=$(curl -fsS --max-time 10 "$health" | jq -r '.version // empty' 2>/dev/null || true)
@@ -181,7 +181,7 @@ jobs:
             fi
             sleep 20
           done
-          notready "Production (\`$health\`) didn't reach \`$want\` in 20 minutes (last: \`${got:-no answer}\`). ArgoCD?"
+          notready "Production (\`$health\`) didn't reach \`$want\` in 20 minutes (last: \`${got:-no answer}\`)."
 
       - name: Publish the release
         env:
